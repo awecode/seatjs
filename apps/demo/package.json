@@ -1,0 +1,14 @@
+{
+  "name": "@seatjs/demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "vite": "^8.1.5"
+  }
+}

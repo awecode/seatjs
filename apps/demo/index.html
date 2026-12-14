@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>seatjs demo</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 1120px; margin: 0 auto; padding: 16px; }
+      h2 { margin-block: 32px 8px; font-size: 18px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 12px; }
+      .chips button { display: flex; gap: 6px; align-items: center; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 999px; background: none; color: inherit; cursor: pointer; font: inherit; font-size: 14px; }
+      .chips button[aria-pressed='true'] { background: #0f172a; color: #fff; border-color: #0f172a; }
+      .chips i { width: 12px; height: 12px; border: 2px solid; border-radius: 3px; }
+      .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block: 8px; font-size: 14px; }
+      pre { max-height: 140px; overflow: auto; padding: 8px; border-radius: 6px; background: light-dark(#f1f5f9, #1e293b); font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>seatjs</h1>
+
+    <h2>Grid hall (Thuprai plan via <code>fromGrid</code>)</h2>
+    <div class="chips" id="grid-chips"></div>
+    <div id="grid-map"></div>
+    <div class="bar">
+      <span id="grid-summary">No seats picked.</span>
+      <button id="grid-refresh" type="button">Simulate a refresh (others took seats)</button>
+      <button id="grid-clear" type="button">Clear</button>
+    </div>
+
+    <h2>Curved sections</h2>
+    <div class="bar">
+      <label><input type="checkbox" id="ne" /> नेपाली (Nepali strings, Devanagari numerals)</label>
+      <label><input type="checkbox" id="dark" /> Dark</label>
+      <select id="zoom-to" aria-label="Zoom to">
+        <option value="">Zoom to…</option>
+        <option>Left</option>
+        <option>Centre</option>
+        <option>Right</option>
+        <option>T1</option>
+      </select>
+    </div>
+    <div id="curved-map"></div>
+
+    <h2>Events</h2>
+    <pre id="log"></pre>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
