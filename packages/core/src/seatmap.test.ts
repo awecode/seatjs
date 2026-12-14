@@ -1,0 +1,228 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Chart } from './chart';
+import { ne } from './locales/ne';
+import { luminance, PALETTE, PALETTE_DARK, renderSvg } from './render';
+import { SeatMap, type SeatMapOptions } from './seatmap';
+
+const chart: Chart = {
+  categories: [
+    { key: 'gold', label: 'Gold' },
+    { key: 'silver', label: 'Silver' },
+  ],
+  objects: [
+    { type: 'shape', shape: 'stage', y: -60, width: 200, height: 30 },
+    { type: 'section', label: 'N', rows: [{ count: 4, category: 'gold' }, { count: 4, category: 'silver' }] },
+  ],
+};
+
+let maps: SeatMap[] = [];
+function make(opts: Partial<SeatMapOptions> = {}) {
+  const el = document.createElement('div');
+  document.body.append(el);
+  const map = new SeatMap(el, { chart, controls: false, ...opts });
+  maps.push(map);
+  const seat = (id: string) => map.root.querySelector<SVGGElement>(`[data-id="${id}"]`)!;
+  const click = (id: string) => seat(id).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return { map, seat, click };
+}
+
+afterEach(() => {
+  maps.forEach((m) => m.destroy());
+  maps = [];
+});
+
+describe('SeatMap', () => {
+  it('draws every seat with status, category colour and an accessible name', () => {
+    const { map, seat } = make({ status: { 'N-A-2': 'booked' }, pricing: { gold: { price: 1500 } }, locale: 'en-IN', strings: { price: (n) => `Rs ${n}` } });
+    expect(map.root.querySelectorAll('.seatjs-seat')).toHaveLength(8);
+    expect(seat('N-A-1').dataset.status).toBe('available');
+    expect(seat('N-A-1').getAttribute('aria-label')).toBe('Seat N A1, Gold, Rs 1,500');
+    expect(seat('N-A-1').getAttribute('aria-pressed')).toBe('false');
+    expect(seat('N-A-2').getAttribute('aria-label')).toBe('Seat N A2, Gold, Rs 1,500, booked');
+    expect(seat('N-A-2').getAttribute('aria-disabled')).toBe('true');
+    expect(seat('N-B-1').getAttribute('data-palette')).toBe('1');
+    expect(map.colorOf('silver')).toContain('#B54A00');
+    expect(map.root.querySelector('.seatjs-stage text')!.textContent).toBe('STAGE');
+  });
+
+  it('toggles a seat on click and ignores taken ones', () => {
+    const { map, seat, click } = make({ status: { 'N-A-2': 'booked' } });
+    const change = vi.fn();
+    const clicks = vi.fn();
+    map.on('change', change);
+    map.on('click', clicks);
+    click('N-A-1');
+    expect(map.selected).toEqual(['N-A-1']);
+    expect(seat('N-A-1').dataset.status).toBe('selected');
+    expect(change).toHaveBeenLastCalledWith({ selected: [expect.objectContaining({ id: 'N-A-1' })] });
+    click('N-A-2');
+    expect(map.selected).toEqual(['N-A-1']);
+    expect(clicks).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'booked' }));
+    click('N-A-1');
+    expect(map.selected).toEqual([]);
+    expect(change).toHaveBeenCalledTimes(2);
+  });
+
+  it('enforces maxSelected overall and per category, emitting limit', () => {
+    const { map } = make({ maxSelected: { total: 3, categories: { gold: 2 } } });
+    const limit = vi.fn();
+    map.on('limit', limit);
+    map.select(['N-A-1', 'N-A-2', 'N-A-3']);
+    expect(map.selected).toEqual(['N-A-1', 'N-A-2']);
+    expect(limit).toHaveBeenLastCalledWith(expect.objectContaining({ max: 2, category: 'gold' }));
+    map.select(['N-B-1', 'N-B-2']);
+    expect(map.selected).toEqual(['N-A-1', 'N-A-2', 'N-B-1']);
+    expect(limit.mock.lastCall![0]).toMatchObject({ max: 3 });
+    expect(limit.mock.lastCall![0].category).toBeUndefined();
+
+    expect(map.root.querySelector('.seatjs-toast')!.textContent).toBe('You can pick up to 3 seats.');
+
+    const plain = make({ maxSelected: 1 }).map;
+    plain.select(['N-A-1', 'N-A-2']);
+    expect(plain.selected).toEqual(['N-A-1']);
+    // Initial picks obey the limit too, and a `selected` status preselects.
+    expect(make({ maxSelected: 2, selected: ['N-A-1', 'N-A-2', 'N-A-3'] }).map.selected).toEqual(['N-A-1', 'N-A-2']);
+    expect(make({ status: { 'N-B-2': 'selected' } }).map.selected).toEqual(['N-B-2']);
+  });
+
+  it('runs rules lazily: issue events, bestAvailable selects', async () => {
+    const { map } = make({ rules: { orphans: 'warn' } });
+    const issue = vi.fn();
+    map.on('issue', issue);
+    map.select('N-A-2');
+    await vi.waitFor(() => expect(issue).toHaveBeenCalled());
+    expect(issue.mock.lastCall![0].issues[0]).toMatchObject({ code: 'orphan', seatIds: ['N-A-1'], level: 'warning' });
+    expect(map.root.querySelector('.seatjs-toast')!.textContent).toBe(map.strings.issues.orphan);
+    expect(await map.bestAvailable(2)).toEqual({ seats: ['N-A-1', 'N-A-2'], together: true });
+    expect(map.selected).toEqual(['N-A-1', 'N-A-2']);
+  });
+
+  it('formats a currency with its narrow symbol and no .00', () => {
+    expect(make({ currency: 'NPR', locale: 'ne-NP', numerals: 'deva', strings: ne }).map.formatPrice(600)).toMatch(/^रू\s६००$/);
+    expect(make({ currency: 'USD', locale: 'en-US' }).map.formatPrice(12.5)).toBe('$12.50');
+  });
+
+  it('setStatus updates seats live and drops selected seats others took', () => {
+    const { map, seat } = make({ selected: ['N-A-1', 'N-A-2'] });
+    const change = vi.fn();
+    map.on('change', change);
+    map.setStatus({ 'N-A-1': 'booked', 'N-B-1': 'hidden', 'N-B-2': 'heldByMe', nope: 'booked' });
+    expect(map.selected).toEqual(['N-A-2']);
+    expect(change).toHaveBeenCalledOnce();
+    expect(change.mock.lastCall![0]).toMatchObject({ removed: [{ id: 'N-A-1' }], reason: 'taken' });
+    expect(map.root.querySelector('.seatjs-toast')!.textContent).toBe('N A1 was just taken by someone else.');
+    expect(seat('N-A-1').dataset.status).toBe('booked');
+    expect(seat('N-B-1').dataset.status).toBe('hidden');
+    // Seats held for this user stay pickable.
+    map.select('N-B-2');
+    expect(map.status('N-B-2')).toBe('selected');
+    map.setStatus({ 'N-A-1': 'available', 'N-A-3': 'selected' });
+    expect(map.status('N-A-1')).toBe('available');
+    expect(map.selected).toEqual(['N-A-2', 'N-B-2', 'N-A-3']);
+    map.clear();
+    expect(map.selected).toEqual([]);
+  });
+
+  it('highlights a category by dimming the rest', () => {
+    const { map, seat } = make({ highlight: 'gold' });
+    expect(seat('N-A-1').hasAttribute('data-dim')).toBe(false);
+    expect(seat('N-B-1').hasAttribute('data-dim')).toBe(true);
+    map.highlight(null);
+    expect(seat('N-B-1').hasAttribute('data-dim')).toBe(false);
+  });
+
+  it('steps through seats with arrow keys and toggles with Enter', () => {
+    const { map, seat } = make();
+    expect(seat('N-A-1').tabIndex).toBe(0);
+    expect(seat('N-A-2').tabIndex).toBe(-1);
+    const key = (id: string, k: string) => seat(id).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+    seat('N-A-1').focus();
+    key('N-A-1', 'ArrowRight');
+    expect(document.activeElement).toBe(seat('N-A-2'));
+    key('N-A-2', 'ArrowDown');
+    expect((document.activeElement as SVGGElement).dataset.id).toMatch(/^N-B-/);
+    key((document.activeElement as SVGGElement).dataset.id!, 'Enter');
+    expect(map.selected).toHaveLength(1);
+    expect(map.root.querySelector('.seatjs-sr')!.textContent).toMatch(/^N B\d selected, 1 in total$/);
+    key((document.activeElement as SVGGElement).dataset.id!, 'End');
+    expect(document.activeElement).toBe(seat('N-B-4'));
+    key('N-B-4', 'Home');
+    expect(document.activeElement).toBe(seat('N-B-1'));
+    expect(seat('N-B-1').tabIndex).toBe(0);
+    expect(map.root.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    expect(seat('N-B-1').parentElement!.getAttribute('aria-label')).toBe('N, row B');
+  });
+
+  it('localises labels: Nepali strings and Devanagari numerals', () => {
+    const { seat, map } = make({ strings: ne, numerals: 'deva' });
+    expect(seat('N-A-2').querySelector('text')!.textContent).toBe('२');
+    expect(seat('N-A-2').getAttribute('aria-label')).toBe('सिट N A२, Gold');
+    expect(map.root.querySelector('.seatjs-stage text')!.textContent).toBe('मञ्च');
+  });
+
+  it('lazy-loads the zoom controls chunk, then fires ready', async () => {
+    const el = document.createElement('div');
+    const map = new SeatMap(el, { chart });
+    maps.push(map);
+    const ready = vi.fn();
+    map.on('ready', ready);
+    await map.ready;
+    expect(ready).toHaveBeenCalledOnce();
+    expect(map.root.querySelectorAll('.seatjs-controls button')).toHaveLength(3);
+    expect(map.root.querySelector<HTMLButtonElement>('[data-control="zoomOut"]')!.hidden).toBe(true);
+    map.destroy();
+    expect(el.children).toHaveLength(0);
+  });
+
+  it('zoomTo finds seats, sections and tables', () => {
+    const { map } = make();
+    expect(map.zoomTo('N-A-1', false)).toBe(true);
+    expect(map.zoomTo('N', false)).toBe(true);
+    expect(map.zoomTo('missing')).toBe(false);
+  });
+});
+
+describe('renderSvg', () => {
+  it('cannot be broken out of: numbers are coerced, strings escaped, colours are no CSS', () => {
+    const evil = '1" onload="alert(1)';
+    const bad = {
+      categories: [{ key: 'c', label: '<b>', color: 'red;background:url(x)" onclick="alert(2)' }],
+      objects: [
+        { type: 'image', href: 'x', x: evil, y: evil, rotation: evil, width: '1" onload="alert(4)', height: evil, opacity: evil },
+        { type: 'text', text: '<script>alert(3)</script>', size: evil },
+        { type: 'shape', shape: 'polygon', points: [{ x: evil, y: evil }], fill: evil },
+        { type: 'section', label: '<img src=x onerror=alert(5)>', x: evil, rotation: evil, rows: [{ count: 2, category: 'c', offset: evil }] },
+        { type: 'booth', label: 'B"', width: evil, height: evil, rotation: evil },
+      ],
+    } as unknown as Chart;
+    const el = document.createElement('div');
+    for (const svg of [renderSvg(bad), (maps.push(new SeatMap(el, { chart: bad, controls: false })), el.innerHTML)]) {
+      const doc = new DOMParser().parseFromString(svg.startsWith('<svg') ? svg : `<div>${svg}</div>`, svg.startsWith('<svg') ? 'image/svg+xml' : 'text/html');
+      const attrs = [...doc.querySelectorAll('*')].flatMap((e) => [...e.attributes].map((a) => a.name));
+      expect(attrs.filter((n) => n.startsWith('on'))).toEqual([]);
+      expect(doc.querySelectorAll('script, img')).toHaveLength(0);
+      expect(svg).not.toMatch(/style="[^"]*background/);
+    }
+  });
+
+  it('ships palettes that pass WCAG AA on their seat fill', () => {
+    const ratio = (a: string, b: string) => {
+      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (hi! + 0.05) / (lo! + 0.05);
+    };
+    for (const c of PALETTE) expect(ratio(c, '#ffffff'), c).toBeGreaterThanOrEqual(4.5);
+    for (const c of PALETTE_DARK) expect(ratio(c, '#1e293b'), c).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('writes a standalone document with literal colours and no hidden seats', () => {
+    const svg = renderSvg(chart, { status: { 'N-A-1': 'selected', 'N-A-2': 'booked', 'N-A-3': 'hidden' } });
+    expect(svg).toMatch(/^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" viewBox="[-\d. ]+" width="[\d.]+" height="[\d.]+"/);
+    expect(svg).not.toContain('var(');
+    expect(svg).not.toContain('N-A-3');
+    expect(svg).toContain('data-id="N-A-1" data-kind="seat" transform');
+    expect(svg).toMatch(/data-id="N-A-1"[^>]*><rect[^>]*fill="#0072B2"/);
+    expect(svg).toMatch(/data-id="N-A-2"[^>]*><rect[^>]*fill="#cbd5e1" stroke="none"/);
+    expect(svg).toContain('>STAGE</text>');
+  });
+});
