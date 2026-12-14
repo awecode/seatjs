@@ -1,0 +1,82 @@
+name: Release
+
+# Publishes @seatjs/core, @seatjs/designer and @seatjs/cli to npm with provenance when you push a
+# version tag (e.g. v1.0.0). Also runnable manually from the Actions tab.
+#
+# Tokenless auth via npm Trusted Publishing (OIDC), configured for this repo + release.yml on
+# npmjs.com. Requirements (npm docs): id-token: write, npm >= 11.5.1, and `registry-url` set on
+# setup-node so npm is pointed at the registry for the OIDC exchange. No NPM_TOKEN. `workspace:`
+# deps are rewritten to the real core version before publishing (what pnpm would do at pack time).
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write # OIDC trusted publishing + provenance (Sigstore)
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # Must match the "Environment" set on the npm trusted-publisher config (public), so the
+    # OIDC token's environment claim lines up. Remove both sides together to drop it.
+    environment: public
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          registry-url: 'https://registry.npmjs.org' # required for the OIDC exchange
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # A tag push must match the version release.sh wrote, or npm would get a version nobody tagged.
+      - name: Check tag matches version
+        if: github.ref_type == 'tag'
+        run: |
+          for p in core designer cli; do
+            V=$(node -p "require('./packages/$p/package.json').version")
+            if [ "v$V" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match packages/$p version $V"; exit 1
+            fi
+          done
+
+      - name: Typecheck
+        run: pnpm -r typecheck
+
+      - name: Test
+        run: pnpm -r test
+
+      # Builds each package and checks its size-limit budgets (and core's tree-shake check).
+      - name: Size limit
+        run: pnpm -r size
+
+      # Build (published with --ignore-scripts so prepublishOnly does not build again), and copy
+      # the root LICENSE into each package so the published tarball carries it.
+      - name: Build
+        run: |
+          pnpm build
+          for p in core designer cli; do cp LICENSE packages/$p/LICENSE; done
+
+      # Publish from each package directory (the flow trusted publishing hooks into), core first.
+      # A version already on npm is skipped so re-runs are safe.
+      - name: Publish
+        run: |
+          CORE_V=$(node -p "require('./packages/core/package.json').version")
+          for p in core designer cli; do
+            NAME=$(node -p "require('./packages/$p/package.json').name")
+            V=$(node -p "require('./packages/$p/package.json').version")
+            if npm view "$NAME@$V" version >/dev/null 2>&1; then
+              echo "$NAME@$V already on npm, skipping"; continue
+            fi
+            node -e "const fs=require('fs');const p='packages/$p/package.json';const j=JSON.parse(fs.readFileSync(p));for(const s of ['dependencies','devDependencies','peerDependencies','optionalDependencies']){const d=j[s];if(d)for(const k in d)if(String(d[k]).startsWith('workspace:'))d[k]='^$CORE_V';}fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');"
+            (cd packages/$p && npm publish --provenance --access public --ignore-scripts)
+          done

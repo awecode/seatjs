@@ -1,0 +1,25 @@
+{
+  "name": "seatjs-monorepo",
+  "version": "0.0.0",
+  "description": "Seat maps for the web: chart format, renderer and tooling.",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "dev": "pnpm --filter @seatjs/demo dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm -r --filter './packages/*' build",
+    "size": "pnpm -r size"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.62.0",
+    "@size-limit/file": "^13.0.2",
+    "happy-dom": "^20.11.1",
+    "size-limit": "^13.0.2",
+    "ts-json-schema-generator": "^2.10.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.1.5",
+    "vitest": "^4.1.10"
+  }
+}

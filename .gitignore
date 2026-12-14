@@ -1,0 +1,11 @@
+node_modules
+.env
+dist
+# copied from the root LICENSE at release time
+packages/*/LICENSE
+
+test-results/
+playwright-report/
+.last-run.json
+/chrome/
+.DS_Store
