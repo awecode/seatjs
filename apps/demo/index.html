@@ -17,7 +17,10 @@
     </style>
   </head>
   <body>
-    <h1>seatjs</h1>
+    <div class="bar">
+      <h1 style="margin:0">seatjs</h1>
+      <a href="/stadium.html">80k-seat stadium benchmark →</a>
+    </div>
 
     <h2>Grid hall (Thuprai plan via <code>fromGrid</code>)</h2>
     <div class="chips" id="grid-chips"></div>
@@ -41,6 +44,13 @@
       </select>
     </div>
     <div id="curved-map"></div>
+
+    <h2>Box-office (Admin mode + Multi-floor)</h2>
+    <div id="admin-map"></div>
+    <div class="bar">
+      <span id="admin-summary">No seats picked.</span>
+      <button id="admin-clear" type="button">Clear</button>
+    </div>
 
     <h2>Events</h2>
     <pre id="log"></pre>

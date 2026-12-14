@@ -1,5 +1,6 @@
 import { fromGrid, SeatMap, validateChart, type Chart, type GridPlan, type SeatStatus } from '@seatjs/core';
 import { ne } from '@seatjs/core/locales/ne';
+import { makeBoxOfficeFixture } from './stadium';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const log = (msg: string) => {
@@ -176,4 +177,38 @@ $<HTMLSelectElement>('zoom-to').onchange = (e) => {
   if (v) curvedMap?.zoomTo(v);
 };
 
-Object.assign(window, { grid, get curvedMap() { return curvedMap; } });
+// --- Box-office (Admin mode + Multi-floor) --------------------------------------------------------
+
+const boxOffice = makeBoxOfficeFixture();
+const boxOfficeErrors = validateChart(boxOffice.chart);
+if (boxOfficeErrors.length) console.error(boxOfficeErrors);
+
+const adminMap = new SeatMap($('admin-map'), {
+  chart: boxOffice.chart,
+  status: boxOffice.status,
+  mode: 'admin',
+  minimap: true,
+  floors: true,
+  pricing: {
+    stalls: { price: 1200 },
+    vipTable: { price: 2500 },
+    ga: { price: 600 },
+    balcony: { price: 1000 },
+  },
+  currency: 'NPR',
+  locale: 'en-IN',
+});
+
+adminMap.on('change', ({ selected, areas }) => {
+  const areaText = Object.entries(areas ?? {})
+    .filter(([, q]) => q > 0)
+    .map(([k, q]) => `${k} ×${q}`)
+    .join(', ');
+  const seatText = selected.map((s) => s.id).join(', ');
+  $('admin-summary').textContent = [seatText, areaText].filter(Boolean).join(' · ') || 'No seats picked.';
+  log(`admin change: ${[seatText, areaText].filter(Boolean).join(' · ') || '(none)'}`);
+});
+adminMap.on('floor', ({ floor }) => log(`admin floor: ${floor ?? 'all'}`));
+$('admin-clear').onclick = () => adminMap.clear();
+
+Object.assign(window, { grid, get curvedMap() { return curvedMap; }, adminMap });

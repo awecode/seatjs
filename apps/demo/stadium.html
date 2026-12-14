@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>seatjs — 80k-seat stadium benchmark</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 1200px; margin: 0 auto; padding: 8px; }
+      header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; justify-content: space-between; margin-block-end: 8px; }
+      h1 { margin: 0; font-size: 20px; }
+      .meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 14px; opacity: 0.85; }
+      #stadium-map { --seatjs-max-height: 82vh; --seatjs-max-width: 100%; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>80k-seat Stadium Benchmark</h1>
+      <div class="meta">
+        <span id="bench-stats">Loading…</span>
+        <a href="/">← Back to demo</a>
+      </div>
+    </header>
+    <div id="stadium-map"></div>
+    <script type="module" src="./stadium-page.ts"></script>
+  </body>
+</html>
