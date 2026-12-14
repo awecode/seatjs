@@ -9,3 +9,7 @@ playwright-report/
 .last-run.json
 /chrome/
 .DS_Store
+.nuxt
+.output
+.data
+.wrangler

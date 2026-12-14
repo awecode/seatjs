@@ -7,6 +7,8 @@
   "packageManager": "pnpm@10.33.4",
   "scripts": {
     "dev": "pnpm --filter @seatjs/demo dev",
+    "site:dev": "pnpm --filter @seatjs/site dev",
+    "site:build": "pnpm build && pnpm --filter @seatjs/site build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "build": "pnpm -r --filter './packages/*' build",
