@@ -1,0 +1,714 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://seatjs.com/chart.schema.json",
+  "title": "Chart",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1,
+      "description": "Format version."
+    },
+    "name": {
+      "type": "string"
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Category"
+      },
+      "description": "Price tiers / seat types. Seats point at one by `key`."
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ChartObject"
+      }
+    },
+    "focalPoint": {
+      "$ref": "#/definitions/Point",
+      "description": "Where the audience looks (stage centre). Best-available ranks seats by distance to it."
+    },
+    "floors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Floor"
+      }
+    },
+    "zones": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Zone"
+      }
+    }
+  },
+  "required": [
+    "objects"
+  ],
+  "additionalProperties": false,
+  "description": "A seatjs venue chart.",
+  "definitions": {
+    "Category": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "description": "Any CSS colour. Defaults to the colour-blind-safe palette, in category order."
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "ChartObject": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Section"
+        },
+        {
+          "$ref": "#/definitions/Table"
+        },
+        {
+          "$ref": "#/definitions/Booth"
+        },
+        {
+          "$ref": "#/definitions/Area"
+        },
+        {
+          "$ref": "#/definitions/Shape"
+        },
+        {
+          "$ref": "#/definitions/Text"
+        },
+        {
+          "$ref": "#/definitions/Image"
+        }
+      ]
+    },
+    "Section": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "section"
+        },
+        "label": {
+          "type": "string",
+          "description": "Section name. Prefixes seat IDs (`North-A-12`); omit for a single-section hall."
+        },
+        "category": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Row"
+          },
+          "description": "Rows front (nearest the stage, smallest y) to back."
+        },
+        "seatSpacing": {
+          "type": "number",
+          "description": "Centre-to-centre seat distance along a row.",
+          "default": 36
+        },
+        "rowSpacing": {
+          "type": "number",
+          "description": "Centre-to-centre distance between rows.",
+          "default": 36
+        },
+        "gapSize": {
+          "type": "number",
+          "description": "Extra space each gap adds.",
+          "default": 16
+        },
+        "rowGaps": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "A gap goes before each listed 0-based row index. 0 is ignored."
+        },
+        "curve": {
+          "type": "number",
+          "description": "Default `curve` for every row."
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "center",
+            "start"
+          ],
+          "description": "`center` centres every row on the section origin; `start` lines rows up on their first seat.",
+          "default": "center"
+        },
+        "rowLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        },
+        "seatLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        },
+        "rowLabelPosition": {
+          "type": "string",
+          "enum": [
+            "both",
+            "start",
+            "end",
+            "none"
+          ],
+          "description": "Where row labels are drawn.",
+          "default": "both"
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Point"
+          },
+          "description": "Section outline for zoomed-out views, relative to the section origin."
+        }
+      },
+      "required": [
+        "type",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Replaces the label from the section's `rowLabels` scheme."
+        },
+        "count": {
+          "type": "integer",
+          "description": "Seats in the row, hidden ones included.",
+          "minimum": 1
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`null` opts the row out of the section's category."
+        },
+        "curve": {
+          "type": "number",
+          "description": "Degrees of arc the row bends through, ends towards the stage. Overrides the section's."
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "A gap goes before each listed 0-based seat index; repeat an index for a wider gap. 0 is ignored."
+        },
+        "offset": {
+          "type": "number",
+          "description": "Shift along the row, in chart units."
+        },
+        "seatLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        },
+        "seats": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/SeatOverride"
+          },
+          "description": "Keyed by 1-based position: `\"1\"`, `\"2\"`, ...",
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]*$"
+          }
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "LabelScheme": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "numbers",
+            "letters"
+          ],
+          "description": "`letters` counts A..Z, AA, BB, ... Default: letters for rows, numbers for seats."
+        },
+        "start": {
+          "type": "integer",
+          "description": "First value, 1-based for both types (1 = \"1\" or \"A\").",
+          "minimum": 1
+        },
+        "step": {
+          "type": "integer",
+          "description": "Increment between consecutive labels (2 gives odd- or even-only numbering).",
+          "minimum": 1
+        },
+        "reverse": {
+          "type": "boolean",
+          "description": "Number from the far end (right-to-left for seats, back-to-front for rows)."
+        },
+        "skip": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Labels never used, e.g. [\"I\", \"O\"]."
+        },
+        "prefix": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "How a run of rows or seats is labelled."
+    },
+    "SeatOverride": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Replaces the generated ID. Must stay unique in the chart."
+        },
+        "label": {
+          "type": "string",
+          "description": "Replaces the generated seat label."
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`null` opts this seat out of the row's or section's category."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "No seat here; the space is kept."
+        },
+        "accessible": {
+          "type": "boolean"
+        },
+        "companion": {
+          "type": "boolean"
+        },
+        "restrictedView": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Per-seat exceptions, keyed in `Row.seats` by the seat's 1-based position in the row."
+    },
+    "Point": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false,
+      "description": "The chart format: a compact, event-independent description of a venue, and the maths that turns it into positioned seats.\n\nCoordinates are chart units (1 unit = 1 CSS px at zoom 1), y grows downwards like SVG, and every object's `x`/`y` is its centre. Rotation is in degrees, clockwise. These types are the source of `chart.schema.json` (`pnpm schema`), so their JSDoc is the schema's documentation."
+    },
+    "Table": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "table"
+        },
+        "label": {
+          "type": "string"
+        },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "round",
+            "rect"
+          ],
+          "default": "round"
+        },
+        "seats": {
+          "type": "integer",
+          "description": "Chairs around the table.",
+          "minimum": 1
+        },
+        "width": {
+          "type": "number",
+          "description": "Table width (diameter when round). Defaults to fit the chairs."
+        },
+        "height": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string"
+        },
+        "bookAsWhole": {
+          "type": "boolean",
+          "description": "Sold as one unit rather than chair by chair."
+        },
+        "seatLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "seats"
+      ],
+      "additionalProperties": false
+    },
+    "Booth": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "booth"
+        },
+        "label": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "description": "Replaces the generated ID (the label)."
+        },
+        "width": {
+          "type": "number",
+          "default": 60
+        },
+        "height": {
+          "type": "number",
+          "default": 60
+        },
+        "category": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "Area": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "type": "string",
+          "enum": [
+            "rect",
+            "ellipse",
+            "polygon",
+            "stage"
+          ],
+          "default": "rect"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Point"
+          },
+          "description": "Polygon corners, relative to the centre."
+        },
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "area"
+        },
+        "label": {
+          "type": "string"
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "category": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "capacity"
+      ],
+      "additionalProperties": false,
+      "description": "General admission: a space sold by count, not by seat."
+    },
+    "Shape": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "type": "string",
+          "enum": [
+            "rect",
+            "ellipse",
+            "polygon",
+            "stage"
+          ],
+          "default": "rect"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Point"
+          },
+          "description": "Polygon corners, relative to the centre."
+        },
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "shape"
+        },
+        "label": {
+          "type": "string",
+          "description": "Text in the middle. A stage without one shows the localised \"STAGE\"."
+        },
+        "fill": {
+          "type": "string"
+        },
+        "stroke": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "Decoration: walls, bars, the stage. `stage` is a rect whose front edge bows towards the seats."
+    },
+    "Text": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "text"
+        },
+        "text": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number",
+          "default": 14
+        },
+        "color": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Image": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "image"
+        },
+        "href": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "opacity": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "href",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "Floor": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "Zone": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

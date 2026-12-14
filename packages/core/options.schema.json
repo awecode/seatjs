@@ -1,0 +1,954 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://seatjs.com/options.schema.json",
+  "title": "SeatMapOptions",
+  "type": "object",
+  "properties": {
+    "chart": {
+      "$ref": "#/definitions/Chart"
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/SeatStatus"
+      },
+      "description": "Host-owned statuses by seat ID. Unlisted seats are `available`; `selected` preselects."
+    },
+    "selected": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Seat IDs selected at start (within `maxSelected`)."
+    },
+    "pricing": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/Price"
+      },
+      "description": "Prices keyed by category key, or by seat ID to override one seat."
+    },
+    "maxSelected": {
+      "$ref": "#/definitions/MaxSelected",
+      "description": "Most seats one booking may hold, overall and per category. Reaching it emits `limit`."
+    },
+    "rules": {
+      "type": "object",
+      "properties": {
+        "orphans": {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "enum": [
+            "block",
+            "warn",
+            false
+          ],
+          "description": "Picks that leave a lone empty seat: `block` reports an error, `warn` a warning.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Booking rules, checked after every selection change; problems emit `issue` (lazy `./rules` chunk)."
+    },
+    "highlight": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Dim every seat outside this category."
+    },
+    "locale": {
+      "type": "string",
+      "description": "BCP 47 locale for prices. Defaults to the browser's."
+    },
+    "currency": {
+      "type": "string",
+      "description": "ISO 4217 code; prices show as currency (narrow symbol, no `.00`) and skip `strings.price`."
+    },
+    "numerals": {
+      "type": "string",
+      "enum": [
+        "latn",
+        "deva"
+      ],
+      "description": "`deva` writes seat and row numbers, and prices, in Devanagari digits.",
+      "default": "latn"
+    },
+    "strings": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Override any UI text; pass a whole locale such as `ne` from `@seatjs/core/locales/ne`."
+    },
+    "colorScheme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ],
+      "description": "Force a colour scheme. By default the map follows the page's `color-scheme`."
+    },
+    "tooltip": {
+      "type": "boolean",
+      "description": "Seat name, category and price on hover, and briefly after a touch pick.",
+      "default": true
+    },
+    "controls": {
+      "type": "boolean",
+      "description": "Zoom in / out / reset and full-screen buttons (lazy chunk).",
+      "default": true
+    },
+    "legend": {
+      "type": "boolean",
+      "description": "Horizontally scrollable category filter chips and status key above the map (lazy chunk).",
+      "default": false
+    },
+    "popover": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false
+        }
+      ],
+      "description": "Seat detail card on desktop, or ticket-type bottom sheet on phones (lazy chunk).",
+      "default": false
+    },
+    "cart": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "bottom",
+                "side"
+              ]
+            },
+            "submitLabel": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "description": "Selection summary bar (narrow) or 320px sticky side panel (desktop) with Continue button (lazy chunk).",
+      "default": false
+    },
+    "maxZoom": {
+      "type": "number",
+      "description": "Largest zoom, relative to the fitted chart. Raised if needed so seats can always reach tap size.",
+      "default": 8
+    }
+  },
+  "required": [
+    "chart"
+  ],
+  "additionalProperties": false,
+  "description": "Constructor options for new SeatMap(el, options). Function-valued options (strings entries) are omitted.",
+  "definitions": {
+    "Chart": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1,
+          "description": "Format version."
+        },
+        "name": {
+          "type": "string"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Category"
+          },
+          "description": "Price tiers / seat types. Seats point at one by `key`."
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ChartObject"
+          }
+        },
+        "focalPoint": {
+          "$ref": "#/definitions/Point",
+          "description": "Where the audience looks (stage centre). Best-available ranks seats by distance to it."
+        },
+        "floors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Floor"
+          }
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Zone"
+          }
+        }
+      },
+      "required": [
+        "objects"
+      ],
+      "additionalProperties": false
+    },
+    "Category": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string",
+          "description": "Any CSS colour. Defaults to the colour-blind-safe palette, in category order."
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "ChartObject": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Section"
+        },
+        {
+          "$ref": "#/definitions/Table"
+        },
+        {
+          "$ref": "#/definitions/Booth"
+        },
+        {
+          "$ref": "#/definitions/Area"
+        },
+        {
+          "$ref": "#/definitions/Shape"
+        },
+        {
+          "$ref": "#/definitions/Text"
+        },
+        {
+          "$ref": "#/definitions/Image"
+        }
+      ]
+    },
+    "Section": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "section"
+        },
+        "label": {
+          "type": "string",
+          "description": "Section name. Prefixes seat IDs (`North-A-12`); omit for a single-section hall."
+        },
+        "category": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Row"
+          },
+          "description": "Rows front (nearest the stage, smallest y) to back."
+        },
+        "seatSpacing": {
+          "type": "number",
+          "description": "Centre-to-centre seat distance along a row.",
+          "default": 36
+        },
+        "rowSpacing": {
+          "type": "number",
+          "description": "Centre-to-centre distance between rows.",
+          "default": 36
+        },
+        "gapSize": {
+          "type": "number",
+          "description": "Extra space each gap adds.",
+          "default": 16
+        },
+        "rowGaps": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "A gap goes before each listed 0-based row index. 0 is ignored."
+        },
+        "curve": {
+          "type": "number",
+          "description": "Default `curve` for every row."
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "center",
+            "start"
+          ],
+          "description": "`center` centres every row on the section origin; `start` lines rows up on their first seat.",
+          "default": "center"
+        },
+        "rowLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        },
+        "seatLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        },
+        "rowLabelPosition": {
+          "type": "string",
+          "enum": [
+            "both",
+            "start",
+            "end",
+            "none"
+          ],
+          "description": "Where row labels are drawn.",
+          "default": "both"
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Point"
+          },
+          "description": "Section outline for zoomed-out views, relative to the section origin."
+        }
+      },
+      "required": [
+        "type",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Replaces the label from the section's `rowLabels` scheme."
+        },
+        "count": {
+          "type": "integer",
+          "description": "Seats in the row, hidden ones included.",
+          "minimum": 1
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`null` opts the row out of the section's category."
+        },
+        "curve": {
+          "type": "number",
+          "description": "Degrees of arc the row bends through, ends towards the stage. Overrides the section's."
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "A gap goes before each listed 0-based seat index; repeat an index for a wider gap. 0 is ignored."
+        },
+        "offset": {
+          "type": "number",
+          "description": "Shift along the row, in chart units."
+        },
+        "seatLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        },
+        "seats": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/SeatOverride"
+          },
+          "description": "Keyed by 1-based position: `\"1\"`, `\"2\"`, ...",
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]*$"
+          }
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "LabelScheme": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "numbers",
+            "letters"
+          ],
+          "description": "`letters` counts A..Z, AA, BB, ... Default: letters for rows, numbers for seats."
+        },
+        "start": {
+          "type": "integer",
+          "description": "First value, 1-based for both types (1 = \"1\" or \"A\").",
+          "minimum": 1
+        },
+        "step": {
+          "type": "integer",
+          "description": "Increment between consecutive labels (2 gives odd- or even-only numbering).",
+          "minimum": 1
+        },
+        "reverse": {
+          "type": "boolean",
+          "description": "Number from the far end (right-to-left for seats, back-to-front for rows)."
+        },
+        "skip": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Labels never used, e.g. [\"I\", \"O\"]."
+        },
+        "prefix": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "How a run of rows or seats is labelled."
+    },
+    "SeatOverride": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Replaces the generated ID. Must stay unique in the chart."
+        },
+        "label": {
+          "type": "string",
+          "description": "Replaces the generated seat label."
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`null` opts this seat out of the row's or section's category."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "No seat here; the space is kept."
+        },
+        "accessible": {
+          "type": "boolean"
+        },
+        "companion": {
+          "type": "boolean"
+        },
+        "restrictedView": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Per-seat exceptions, keyed in `Row.seats` by the seat's 1-based position in the row."
+    },
+    "Point": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false,
+      "description": "The chart format: a compact, event-independent description of a venue, and the maths that turns it into positioned seats.\n\nCoordinates are chart units (1 unit = 1 CSS px at zoom 1), y grows downwards like SVG, and every object's `x`/`y` is its centre. Rotation is in degrees, clockwise. These types are the source of `chart.schema.json` (`pnpm schema`), so their JSDoc is the schema's documentation."
+    },
+    "Table": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "table"
+        },
+        "label": {
+          "type": "string"
+        },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "round",
+            "rect"
+          ],
+          "default": "round"
+        },
+        "seats": {
+          "type": "integer",
+          "description": "Chairs around the table.",
+          "minimum": 1
+        },
+        "width": {
+          "type": "number",
+          "description": "Table width (diameter when round). Defaults to fit the chairs."
+        },
+        "height": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string"
+        },
+        "bookAsWhole": {
+          "type": "boolean",
+          "description": "Sold as one unit rather than chair by chair."
+        },
+        "seatLabels": {
+          "$ref": "#/definitions/LabelScheme"
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "seats"
+      ],
+      "additionalProperties": false
+    },
+    "Booth": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "booth"
+        },
+        "label": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "description": "Replaces the generated ID (the label)."
+        },
+        "width": {
+          "type": "number",
+          "default": 60
+        },
+        "height": {
+          "type": "number",
+          "default": 60
+        },
+        "category": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "Area": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "type": "string",
+          "enum": [
+            "rect",
+            "ellipse",
+            "polygon",
+            "stage"
+          ],
+          "default": "rect"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Point"
+          },
+          "description": "Polygon corners, relative to the centre."
+        },
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "area"
+        },
+        "label": {
+          "type": "string"
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "category": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "capacity"
+      ],
+      "additionalProperties": false,
+      "description": "General admission: a space sold by count, not by seat."
+    },
+    "Shape": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "type": "string",
+          "enum": [
+            "rect",
+            "ellipse",
+            "polygon",
+            "stage"
+          ],
+          "default": "rect"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Point"
+          },
+          "description": "Polygon corners, relative to the centre."
+        },
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "shape"
+        },
+        "label": {
+          "type": "string",
+          "description": "Text in the middle. A stage without one shows the localised \"STAGE\"."
+        },
+        "fill": {
+          "type": "string"
+        },
+        "stroke": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "Decoration: walls, bars, the stage. `stage` is a rect whose front edge bows towards the seats."
+    },
+    "Text": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "text"
+        },
+        "text": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number",
+          "default": 14
+        },
+        "color": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Image": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Centre x."
+        },
+        "y": {
+          "type": "number",
+          "description": "Centre y."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees, clockwise, around the object's centre (a section's origin)."
+        },
+        "floor": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "image"
+        },
+        "href": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "opacity": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "href",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "Floor": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "Zone": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "SeatStatus": {
+      "type": "string",
+      "enum": [
+        "available",
+        "selected",
+        "heldByMe",
+        "held",
+        "booked",
+        "notForSale",
+        "hidden"
+      ]
+    },
+    "Price": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "price": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "price"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ticketTypes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/TicketType"
+              }
+            }
+          },
+          "required": [
+            "ticketTypes"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Display-only price for a category or a single seat. The host re-prices on its server."
+    },
+    "TicketType": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "price": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "price"
+      ],
+      "additionalProperties": false
+    },
+    "MaxSelected": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "number"
+            },
+            "categories": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "description": "Most seats one booking may hold: a total, or a total plus caps per category key."
+    }
+  }
+}
