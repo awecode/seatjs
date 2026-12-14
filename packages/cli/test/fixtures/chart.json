@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "name": "Small hall",
+  "categories": [
+    { "key": "vip", "label": "VIP", "color": "#c026d3" },
+    { "key": "std", "label": "Standard" }
+  ],
+  "objects": [
+    { "type": "shape", "shape": "stage", "x": 0, "y": -80, "width": 300, "height": 40 },
+    {
+      "type": "section",
+      "label": "North",
+      "x": 0,
+      "y": 0,
+      "category": "std",
+      "rows": [
+        { "count": 4, "category": "vip" },
+        { "count": 5, "gaps": [2], "seats": { "3": { "hidden": true } } }
+      ]
+    },
+    {
+      "type": "section",
+      "label": "South",
+      "x": 0,
+      "y": 140,
+      "category": "std",
+      "rows": [{ "count": 3 }]
+    },
+    { "type": "area", "label": "Standing", "x": 300, "y": 40, "width": 120, "height": 120, "capacity": 50, "category": "std" }
+  ]
+}

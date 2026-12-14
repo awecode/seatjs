@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "noEmit": false,
+    "declaration": false,
+    // Build against core's published types (needs `pnpm --filter @seatjs/core build` first).
+    "paths": {}
+  }
+}

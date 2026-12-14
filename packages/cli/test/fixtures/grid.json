@@ -1,0 +1,13 @@
+{
+  "rows": 2,
+  "columns": 3,
+  "row_spacers": [1],
+  "column_spacers": [0],
+  "seats": [
+    { "index": { "row": 0, "col": 0 }, "label": "A1", "category": 7 },
+    { "index": { "row": 0, "col": 1 }, "label": "A2", "category": 7 },
+    { "index": { "row": 0, "col": 2 }, "label": "A3", "category": 7 },
+    { "index": { "row": 1, "col": 0 }, "label": "B1", "default_variant_id": 8 },
+    { "index": { "row": 1, "col": 2 }, "label": "B3", "default_variant_id": 8 }
+  ]
+}

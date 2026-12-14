@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // Typecheck against core's source so it doesn't need a core build first.
+    "paths": { "@seatjs/core": ["../core/src/index.ts"] }
+  },
+  "include": ["src"]
+}

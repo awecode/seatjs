@@ -1,0 +1,49 @@
+{
+  "name": "@seatjs/cli",
+  "version": "0.0.0",
+  "description": "seatjs CLI and MCP server: validate, render (SVG/PNG), stats, schema and Thuprai grid import for seat map charts.",
+  "type": "module",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": [
+    "seat-map",
+    "seating-chart",
+    "cli",
+    "mcp",
+    "model-context-protocol",
+    "seatjs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/awecode/seatjs.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://seatjs.com",
+  "bugs": "https://github.com/awecode/seatjs/issues",
+  "bin": {
+    "seatjs": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "pnpm typecheck && vitest run",
+    "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@resvg/resvg-wasm": "^2.6.2",
+    "@seatjs/core": "workspace:^",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0"
+  }
+}
