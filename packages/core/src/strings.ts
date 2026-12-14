@@ -58,6 +58,17 @@ export interface SeatStrings {
   subtotal: string;
   total: string;
   emptyCart: string;
+  /** Section overview LOD & GA area strings. */
+  availableCount: (n: number) => string;
+  soldOut: string;
+  overview: string;
+  areaSelected: (label: string, qty: number) => string;
+  /** Admin toolbar, floor switcher and minimap strings. */
+  lasso: string;
+  selectSection: string;
+  clearSelection: string;
+  floorsLabel: string;
+  minimapLabel: string;
 }
 
 export const en: SeatStrings = {
@@ -108,4 +119,13 @@ export const en: SeatStrings = {
   subtotal: 'Subtotal',
   total: 'Total',
   emptyCart: 'No seats selected',
+  availableCount: (n) => `${n} available`,
+  soldOut: 'Sold out',
+  overview: 'Overview',
+  areaSelected: (label, qty) => `${label}: ${qty} selected`,
+  lasso: 'Lasso',
+  selectSection: 'Select section',
+  clearSelection: 'Clear',
+  floorsLabel: 'Floors',
+  minimapLabel: 'Map overview',
 };

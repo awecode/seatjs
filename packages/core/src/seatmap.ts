@@ -1,5 +1,5 @@
-import { expandChart, limitHit, num, SEAT_SIZE, type Chart, type ExpandedChart, type MaxSelected, type Point, type Seat } from './chart';
-import { categorySlots, digits, drawChart, esc, PALETTE, PALETTE_DARK } from './render';
+import { expandChart, limitHit, num, SEAT_SIZE, type Chart, type ExpandedChart, type ExpandedSection, type MaxSelected, type Point, type Rect, type RowLine, type Seat } from './chart';
+import { categorySlots, digits, drawChart, drawSeats, drawSectionOverview, esc, PALETTE, PALETTE_DARK, type DrawContext, type SectionStat } from './render';
 import { createPanZoom, type PanZoom, type View } from './panzoom';
 import { en, type SeatStrings } from './strings';
 import type { BestAvailable, BestAvailableOptions, Issue } from './rules';
@@ -17,14 +17,22 @@ export type Price = { price: number } | { ticketTypes: TicketType[] };
 
 export interface SeatMapOptions {
   chart: Chart;
-  /** Host-owned statuses by seat ID. Unlisted seats are `available`; `selected` preselects. */
-  status?: { [seatId: string]: SeatStatus };
+  /** Host-owned statuses by seat ID, or remaining capacity (number) by GA area label. Unlisted seats are `available`; `selected` preselects. */
+  status?: { [seatId: string]: SeatStatus | number };
   /** Seat IDs selected at start (within `maxSelected`). */
   selected?: string[];
   /** Prices keyed by category key, or by seat ID to override one seat. */
   pricing?: { [categoryOrSeatId: string]: Price };
   /** Most seats one booking may hold, overall and per category. Reaching it emits `limit`. */
   maxSelected?: MaxSelected;
+  /** Interaction mode: `buyer` enforces status and `maxSelected`; `admin` lets staff pick any non-hidden seat with no max. @default "buyer" */
+  mode?: 'buyer' | 'admin';
+  /** Active floor key for multi-floor charts. Defaults to the first floor if `chart.floors` is set. */
+  floor?: string;
+  /** Floor switcher tabs for multi-floor charts (lazy chunk). Defaults to `true` when `chart.floors.length > 1`. */
+  floors?: boolean;
+  /** Zoomed-in overview minimap (lazy chunk). @default false */
+  minimap?: boolean;
   /** Booking rules, checked after every selection change; problems emit `issue` (lazy `./rules` chunk). */
   rules?: {
     /**
@@ -93,16 +101,18 @@ export interface SeatMapOptions {
 export interface SeatMapEvents {
   ready: undefined;
   /** `removed` and `reason` are set when `setStatus` dropped picked seats someone else took. */
-  change: { selected: Seat[]; removed?: Seat[]; reason?: 'taken' };
+  change: { selected: Seat[]; areas?: Record<string, number>; removed?: Seat[]; reason?: 'taken' };
   limit: { max: number; category?: string; seat: Seat };
   click: { seat: Seat; status: SeatStatus; event: MouseEvent };
   hover: { seat: Seat | null };
   zoom: { scale: number };
   highlight: { category: string | null };
+  /** Active floor changed. */
+  floor: { floor: string | null };
   /** After each selection change while `rules` is set; an empty list clears earlier issues. */
   issue: { issues: Issue[] };
   /** Fired when the user clicks Continue in the cart UI. */
-  submit: { selected: Seat[]; ticketTypes: Record<string, string>; total: number };
+  submit: { selected: Seat[]; areas?: Record<string, number>; ticketTypes: Record<string, string>; total: number };
 }
 
 /**
@@ -118,6 +128,9 @@ const ui = {
   legend: () => import('./ui/legend'),
   popover: () => import('./ui/popover'),
   cart: () => import('./ui/cart'),
+  minimap: () => import('./ui/minimap'),
+  floors: () => import('./ui/floors'),
+  admin: () => import('./ui/admin'),
 };
 
 interface UiChunk {
@@ -125,6 +138,10 @@ interface UiChunk {
 }
 
 const SELECTABLE: SeatStatus[] = ['available', 'heldByMe', 'selected'];
+const LOD_SEATS = 2000;
+const LOD_PX = 6;
+const CULL_SEATS = 1500;
+const CELL = 256;
 // Rendered seat px: below the first a tap zooms in instead of picking, to the second.
 // Fingers need far more than a mouse; a mouse never zooms first while seats are 12px or more.
 const TAP_COARSE = [32, 44] as const;
@@ -148,12 +165,15 @@ export class SeatMap {
   /** A layer over the map for UI chunks (controls, popover, ...). */
   readonly overlay: HTMLElement;
   readonly strings: SeatStrings;
+  readonly mode: 'buyer' | 'admin';
   /** Resolves once the optional UI chunks have mounted (the map itself draws synchronously). */
   readonly ready: Promise<void>;
 
   #opts: SeatMapOptions;
   #status = new Map<string, SeatStatus>();
   #selected = new Set<string>();
+  #areas = new Map<string, number>();
+  #areaCap = new Map<string, number>();
   #ticketTypes = new Map<string, string>();
   #els = new Map<string, SVGGElement>();
   #slots: Map<string, string | number>;
@@ -162,6 +182,16 @@ export class SeatMap {
   #handlers = new Map<keyof SeatMapEvents, Set<(e: never) => void>>();
   #cleanups: (() => void)[] = [];
   #highlight: string | null = null;
+  #floor: string | null = null;
+  #floorSeats: Seat[] = [];
+  #floorSections: ExpandedSection[] = [];
+  #floorRows: RowLine[] = [];
+  #grid = new Map<number, Seat[]>();
+  #lod = false;
+  #cull = false;
+  #useLod = false;
+  #cullBox: Rect | null = null;
+  #cullK = 0;
   #focusId: string | null = null;
   #stage: (Point & { label: string }) | undefined;
   #timers: { tip?: ReturnType<typeof setTimeout>; hint?: ReturnType<typeof setTimeout>; toast?: ReturnType<typeof setTimeout> } = {};
@@ -171,6 +201,10 @@ export class SeatMap {
   #destroyed = false;
   #canvas: HTMLElement;
   #svg: SVGSVGElement;
+  #objectsGroup: SVGGElement;
+  #rowsGroup: SVGGElement;
+  #seatsGroup: SVGGElement;
+  #overviewBtn: HTMLButtonElement;
   #viewport: HTMLElement;
   #pins: HTMLElement;
   #tip: HTMLElement;
@@ -184,6 +218,7 @@ export class SeatMap {
   constructor(el: HTMLElement, options: SeatMapOptions) {
     this.#opts = options;
     this.chart = options.chart;
+    this.mode = options.mode ?? 'buyer';
     const ex = (this.expanded = expandChart(options.chart));
     this.strings = { ...en, ...options.strings };
     this.#price = new Intl.NumberFormat(options.locale, {
@@ -195,11 +230,14 @@ export class SeatMap {
     options.chart.categories?.forEach((c) => this.#labels.set(c.key, c.label));
     const preselected = [...(options.selected ?? [])];
     for (const [id, status] of Object.entries(options.status ?? {})) {
-      if (status === 'selected') preselected.push(id);
+      if (typeof status === 'number') this.#areaCap.set(id, Math.max(0, Math.floor(status)));
+      else if (status === 'selected') preselected.push(id);
       else if (status !== 'available') this.#status.set(id, status);
     }
     for (const id of preselected) this.#add(id);
     this.#highlight = options.highlight ?? null;
+    this.#floor = options.floor ?? (options.chart.floors?.length ? options.chart.floors[0]!.key : null);
+    this.#buildFloor();
     const stage = options.chart.objects.find((o) => o.type === 'shape' && o.shape === 'stage');
     const focal = stage ? { x: num(stage.x), y: num(stage.y) } : options.chart.focalPoint;
     if (focal) this.#stage = { ...focal, label: (stage?.type === 'shape' && stage.label) || this.strings.stage };
@@ -210,25 +248,16 @@ export class SeatMap {
     this.root = el.ownerDocument.createElement('div');
     this.root.className = 'seatjs';
     if (options.colorScheme) this.root.dataset.colorScheme = options.colorScheme;
+    if (this.mode === 'admin') this.root.dataset.mode = 'admin';
     this.root.style.setProperty('--seatjs-aspect', `${b.width} / ${b.height}`);
     this.root.style.setProperty('--seatjs-natural-width', `${b.width * 1.25}px`);
     this.root.style.setProperty('--seatjs-hatch', `url(#seatjs-hatch-${id})`);
-    const svg = drawChart({
-      chart: options.chart,
-      ex,
-      slots: this.#slots,
-      strings: this.strings,
-      numerals: options.numerals,
-      attrs: (seat) => {
-        const status = this.status(seat.id);
-        const state = SELECTABLE.includes(status) ? `aria-pressed="${status === 'selected'}"` : 'aria-disabled="true"';
-        return ` data-status="${status}" aria-label="${esc(this.#aria(seat, status))}" ${state}${this.#dim(seat) ? ' data-dim=""' : ''}`;
-      },
-    });
+    const svg = drawChart({ ...this.#drawCtx(), seats: this.#cull ? [] : this.#floorSeats });
     this.root.innerHTML =
       `<div class="seatjs-canvas"><div class="seatjs-viewport"><svg class="seatjs-svg" viewBox="${b.x} ${b.y} ${b.width} ${b.height}" preserveAspectRatio="xMinYMin meet" role="group" aria-label="${esc(this.strings.map)}">` +
       `<defs><pattern id="seatjs-hatch-${id}" class="seatjs-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6"/><path d="M0 0V6"/></pattern></defs>` +
       `${svg}<g class="seatjs-ring" hidden><rect class="seatjs-halo"/><rect/></g></svg></div>` +
+      `<button type="button" class="seatjs-overview" hidden>← ${esc(this.strings.overview)}</button>` +
       '<div class="seatjs-pins" aria-hidden="true"></div>' +
       '<div class="seatjs-tip" role="tooltip" hidden></div>' +
       '<div class="seatjs-hint" aria-hidden="true" hidden></div>' +
@@ -240,6 +269,10 @@ export class SeatMap {
     this.#canvas = q('.seatjs-canvas');
     this.#viewport = q('.seatjs-viewport');
     this.#svg = q('svg');
+    this.#objectsGroup = q('.seatjs-objects');
+    this.#rowsGroup = q('.seatjs-rows');
+    this.#seatsGroup = q('.seatjs-seats');
+    this.#overviewBtn = q('.seatjs-overview');
     this.#pins = q('.seatjs-pins');
     this.#tip = q('.seatjs-tip');
     this.#hint = q('.seatjs-hint');
@@ -247,11 +280,13 @@ export class SeatMap {
     this.#live = q('.seatjs-sr');
     this.#ring = q('.seatjs-ring');
     this.overlay = q('.seatjs-overlay');
-    this.#svg.querySelectorAll<SVGGElement>('.seatjs-seat').forEach((g) => this.#els.set(g.dataset.id!, g));
+    if (!this.#cull) this.#svg.querySelectorAll<SVGGElement>('.seatjs-seat').forEach((g) => this.#els.set(g.dataset.id!, g));
     // Roving tabindex: one seat is the map's single tab stop.
-    this.#focusId = ex.seats.find((s) => this.status(s.id) !== 'hidden')?.id ?? null;
+    this.#focusId = this.#floorSeats.find((s) => this.status(s.id) !== 'hidden')?.id ?? null;
     const first = this.#focusId ? this.#els.get(this.#focusId) : undefined;
     if (first) first.tabIndex = 0;
+
+    this.#overviewBtn.addEventListener('click', () => this.resetZoom());
 
     const coarse = media('(pointer: coarse)');
     const controls = options.controls ?? true;
@@ -300,6 +335,16 @@ export class SeatMap {
     return [...this.#selected];
   }
 
+  /** Selected general-admission area quantities by area label. */
+  get selectedAreas(): Record<string, number> {
+    return Object.fromEntries(this.#areas);
+  }
+
+  /** Current pan/zoom view (`{ x, y, k }`). */
+  get view(): View {
+    return this.#pz.view;
+  }
+
   /** Zoom relative to the fitted chart (1 = fitted). */
   get scale(): number {
     return this.#pz.scale;
@@ -308,6 +353,69 @@ export class SeatMap {
   /** Currently highlighted category key, or `null` when showing all. */
   get highlighted(): string | null {
     return this.#highlight;
+  }
+
+  /** Active floor key, or `null` when showing all floors. */
+  get activeFloor(): string | null {
+    return this.#floor;
+  }
+
+  /** Remaining capacity for a general-admission area. */
+  areaRemaining(label: string): number {
+    const area = this.expanded.areas.find((a) => a.label === label);
+    if (!area) return 0;
+    return this.#areaCap.get(label) ?? area.capacity;
+  }
+
+  /** Set the selected quantity for a general-admission area (clamped to `[0, remaining]` and `maxSelected`). */
+  selectArea(label: string, quantity: number): void {
+    const area = this.expanded.areas.find((a) => a.label === label);
+    if (!area) return;
+    let qty = Math.max(0, Math.min(Math.floor(quantity), this.areaRemaining(label)));
+    const max = this.mode === 'admin' ? undefined : this.#opts.maxSelected;
+    if (max !== undefined) {
+      const cap = (lim: number | undefined, used: number, cat?: string) => {
+        if (lim !== undefined && qty > Math.max(0, lim - used)) {
+          qty = Math.max(0, lim - used);
+          this.notify(this.strings.limit(lim, cat !== undefined ? this.#labels.get(cat) ?? cat : undefined));
+        }
+      };
+      let other = 0;
+      for (const [k, v] of this.#areas) if (k !== label) other += v;
+      cap(typeof max === 'number' ? max : max.total, this.#selected.size + other);
+      const cat = area.category;
+      const catMax = typeof max === 'object' && cat !== undefined ? max.categories?.[cat] : undefined;
+      if (catMax !== undefined) {
+        let used = 0;
+        for (const id of this.#selected) if (this.expanded.byId.get(id)?.category === cat) used++;
+        for (const [k, v] of this.#areas) if (k !== label && this.expanded.areas.find((a) => a.label === k)?.category === cat) used += v;
+        cap(catMax, used, cat);
+      }
+    }
+    if (qty === (this.#areas.get(label) ?? 0)) return;
+    if (qty) this.#areas.set(label, qty);
+    else this.#areas.delete(label);
+    this.#changed();
+  }
+
+  /** Switch the active floor, redrawing for that floor and resetting zoom to fit. */
+  setFloor(key: string | null): void {
+    if (key === this.#floor) return;
+    this.#floor = key;
+    this.#buildFloor();
+    const tmp = this.root.ownerDocument.createElement('div');
+    tmp.innerHTML = `<svg>${drawChart({ ...this.#drawCtx(), seats: this.#cull ? [] : this.#floorSeats })}</svg>`;
+    const [o, r, s] = tmp.firstElementChild!.children;
+    if (o) this.#objectsGroup.innerHTML = o.innerHTML;
+    if (r) this.#rowsGroup.innerHTML = r.innerHTML;
+    if (s) this.#seatsGroup.innerHTML = s.innerHTML;
+    this.#focusId = this.#floorSeats.find((x) => this.status(x.id) !== 'hidden')?.id ?? null;
+    this.#indexSeats(!this.#cull);
+    this.#lod = false;
+    this.#rowsGroup.removeAttribute('hidden');
+    this.#pz.reset(false);
+    if (this.#cull || this.#useLod) this.#syncSeats(this.#pz.view, this.#pz.scale, true);
+    this.#emit('floor', { floor: key });
   }
 
   status(id: string): SeatStatus {
@@ -350,14 +458,22 @@ export class SeatMap {
       if (tt) ticketTypes[s.id] = tt;
       total += this.seatPrice(s.id);
     }
-    this.#emit('submit', { selected, ticketTypes, total });
+    for (const [label, qty] of this.#areas) total += this.seatPrice(label) * qty;
+    this.#emit('submit', {
+      selected,
+      ...(this.expanded.areas.length > 0 && { areas: this.selectedAreas }),
+      ticketTypes,
+      total,
+    });
   }
 
-  /** The seat's price entry: a per-seat override, else its category's. */
+  /** The seat's or area's price entry: a per-seat/area override, else its category's. */
   priceOf(id: string): Price | undefined {
     const p = this.#opts.pricing;
-    const seat = this.expanded.byId.get(id);
-    return p?.[id] ?? (seat?.category !== undefined ? p?.[seat.category] : undefined);
+    if (!p) return undefined;
+    if (p[id]) return p[id];
+    const cat = this.expanded.byId.get(id)?.category ?? this.expanded.areas.find((a) => a.label === id)?.category;
+    return cat !== undefined ? p[cat] : undefined;
   }
 
   /** An amount as the map shows it: `Intl` formatting, then `strings.price` unless a currency is set. */
@@ -391,18 +507,60 @@ export class SeatMap {
   }
 
   clear(): void {
-    this.deselect(this.selected);
+    const hadAreas = this.#areas.size > 0;
+    const hadSeats = this.#selected.size > 0;
+    for (const id of this.selected) (this.#selected.delete(id), this.#ticketTypes.delete(id), this.#paint(id));
+    this.#areas.clear();
+    if (hadSeats || hadAreas) this.#changed();
+  }
+
+  /** Batch select/deselect multiple seats with a single `change` emit. */
+  selectMany(ids: string[], mode: 'add' | 'remove' | 'toggle' = 'add'): void {
+    const list = mode === 'toggle' ? ids.filter((id) => this.#selectable(id)) : ids;
+    const remove = mode === 'remove' || (mode === 'toggle' && list.length > 0 && list.every((id) => this.#selected.has(id)));
+    let changed = false;
+    for (const id of list) {
+      if (remove) {
+        if (this.#selected.delete(id)) (this.#ticketTypes.delete(id), this.#paint(id), (changed = true));
+      } else changed = this.#add(id) || changed;
+    }
+    if (changed) this.#changed();
+  }
+
+  /** Toggle selection of all seats in a row (optionally scoped to `section`). */
+  selectRow(rowLabel: string, section?: string): void {
+    const ids = this.#floorRows
+      .filter((r) => r.label === rowLabel && (section === undefined || r.section === section))
+      .flatMap((r) => r.seats);
+    this.selectMany(ids, 'toggle');
+  }
+
+  /** Toggle selection of all seats in a section. */
+  selectSection(sectionLabel: string): void {
+    const ids = this.#floorSeats.filter((s) => s.section === sectionLabel).map((s) => s.id);
+    this.selectMany(ids, 'toggle');
   }
 
   /**
    * Apply live status changes. A selected seat that becomes unavailable (taken by someone else)
    * leaves the selection with a toast, and `change` fires with `removed`. Setting `selected`
-   * selects without limit checks.
+   * selects without limit checks. Numbers update remaining capacity for a GA area label.
    */
-  setStatus(diff: { [seatId: string]: SeatStatus }): void {
+  setStatus(diff: { [seatId: string]: SeatStatus | number }): void {
     let changed = false;
     const removed: Seat[] = [];
     for (const [id, status] of Object.entries(diff)) {
+      if (typeof status === 'number') {
+        const cap = Math.max(0, Math.floor(status));
+        this.#areaCap.set(id, cap);
+        const cur = this.#areas.get(id) ?? 0;
+        if (cur > cap) {
+          if (cap === 0) this.#areas.delete(id);
+          else this.#areas.set(id, cap);
+          changed = true;
+        }
+        continue;
+      }
       const seat = this.expanded.byId.get(id);
       if (!seat) continue;
       if (status === 'selected') {
@@ -410,10 +568,11 @@ export class SeatMap {
       } else {
         if (status === 'available') this.#status.delete(id);
         else this.#status.set(id, status);
-        if (this.#selected.has(id) && !SELECTABLE.includes(status)) (this.#selected.delete(id), this.#ticketTypes.delete(id), removed.push(seat), (changed = true));
+        if (this.#selected.has(id) && !this.#selectableStatus(status)) (this.#selected.delete(id), this.#ticketTypes.delete(id), removed.push(seat), (changed = true));
       }
       this.#paint(id);
     }
+    if (this.#lod) this.#syncSeats(this.#pz.view, this.#pz.scale, true);
     if (removed.length) this.notify(this.strings.taken(removed.map((s) => this.seatName(s)).join(', ')));
     if (changed) this.#changed(removed.length ? { removed, reason: 'taken' } : {});
   }
@@ -421,7 +580,10 @@ export class SeatMap {
   /** Dim every seat outside `category`; `null` shows all. */
   highlight(category: string | null): void {
     this.#highlight = category;
-    for (const s of this.expanded.seats) this.#els.get(s.id)?.toggleAttribute('data-dim', this.#dim(s));
+    for (const [id, el] of this.#els) {
+      const s = this.expanded.byId.get(id);
+      if (s) el.toggleAttribute('data-dim', this.#dim(s));
+    }
     this.#emit('highlight', { category });
   }
 
@@ -451,7 +613,14 @@ export class SeatMap {
   /** Zoom to a seat, or to everything in a section or at a table, by ID or label. */
   zoomTo(target: string, animate = true): boolean {
     const one = this.expanded.byId.get(target);
-    const seats = one ? [one] : this.expanded.seats.filter((s) => s.section === target || s.table === target);
+    if (!one) {
+      const sec = this.#floorSections.find((s) => s.label === target);
+      if (sec) {
+        this.#pz.zoomToRect(sec.bounds, animate);
+        return true;
+      }
+    }
+    const seats = one ? [one] : this.#floorSeats.filter((s) => s.section === target || s.table === target);
     if (!seats.length) return false;
     const pad = one ? SEAT_SIZE * 4 : SEAT_SIZE;
     const xs = seats.map((s) => s.x);
@@ -460,6 +629,22 @@ export class SeatMap {
     const y = Math.min(...ys) - pad;
     this.#pz.zoomToRect({ x, y, width: Math.max(...xs) + pad - x, height: Math.max(...ys) + pad - y }, animate);
     return true;
+  }
+
+  /** Center the viewport on a chart `point` at the current zoom. */
+  panTo(point: Point, animate = false): void {
+    const W = this.#viewport.clientWidth;
+    const H = this.#viewport.clientHeight;
+    if (!W || !H) return;
+    const k = this.#pz.view.k;
+    this.#pz.zoomToRect({ x: point.x - (W * 0.45) / k, y: point.y - (H * 0.45) / k, width: (W * 0.9) / k, height: (H * 0.9) / k }, animate);
+  }
+
+  /** Convert client/viewport screen coordinates into chart coordinates. */
+  screenToChart(clientX: number, clientY: number): Point {
+    const r = this.#viewport.getBoundingClientRect();
+    const v = this.#pz.view;
+    return { x: v.x + (clientX - r.left) / v.k, y: v.y + (clientY - r.top) / v.k };
   }
 
   zoomIn(): void {
@@ -486,19 +671,25 @@ export class SeatMap {
 
   // -- selection rules -------------------------------------------------------------------------
 
+  #selectableStatus(status: SeatStatus): boolean {
+    return this.mode === 'admin' ? status !== 'hidden' : SELECTABLE.includes(status);
+  }
+
   #selectable(id: string): boolean {
-    return this.expanded.byId.has(id) && SELECTABLE.includes(this.status(id));
+    return this.expanded.byId.has(id) && this.#selectableStatus(this.status(id));
   }
 
   /** Add one seat if the rules allow; emits `limit` (and a toast) when a maximum blocks it. */
   #add(id: string, ticketType?: string): boolean {
     const seat = this.expanded.byId.get(id);
     if (!seat || this.#selected.has(id) || !this.#selectable(id)) return false;
-    const hit = limitHit(this.#opts.maxSelected, this.expanded, this.#selected, seat);
-    if (hit) {
-      this.#emit('limit', { ...hit, seat });
-      this.notify(this.strings.limit(hit.max, hit.category !== undefined ? this.#labels.get(hit.category) ?? hit.category : undefined));
-      return false;
+    if (this.mode !== 'admin') {
+      const hit = limitHit(this.#opts.maxSelected, this.expanded, this.#selected, seat);
+      if (hit) {
+        this.#emit('limit', { ...hit, seat });
+        this.notify(this.strings.limit(hit.max, hit.category !== undefined ? this.#labels.get(hit.category) ?? hit.category : undefined));
+        return false;
+      }
     }
     this.#selected.add(id);
     const p = this.priceOf(id);
@@ -509,6 +700,33 @@ export class SeatMap {
 
   /** Toggle from a user action; true when the seat was added. */
   #toggle(seat: Seat): boolean {
+    if (seat.bookAsWhole && seat.table) {
+      const group = this.expanded.seats.filter((s) => s.table === seat.table && s.section === seat.section && s.floor === seat.floor);
+      const had = this.#selected.has(seat.id);
+      if (had) {
+        this.deselect(group.map((s) => s.id));
+      } else {
+        if (!group.every((s) => this.#selectable(s.id))) return false;
+        if (this.mode !== 'admin' && this.#opts.maxSelected !== undefined) {
+          const sim = new Set(this.#selected);
+          for (const s of group) {
+            if (sim.has(s.id)) continue;
+            const hit = limitHit(this.#opts.maxSelected, this.expanded, sim, s);
+            if (hit) {
+              this.#emit('limit', { ...hit, seat: s });
+              this.notify(this.strings.limit(hit.max, hit.category !== undefined ? this.#labels.get(hit.category) ?? hit.category : undefined));
+              return false;
+            }
+            sim.add(s.id);
+          }
+        }
+        for (const s of group) this.#add(s.id);
+        this.#changed();
+      }
+      const max = this.#opts.maxSelected;
+      this.#live.textContent = this.strings.announce(seat.table, !had, this.#selected.size, typeof max === 'number' ? max : max?.total);
+      return !had;
+    }
     const had = this.#selected.has(seat.id);
     if (had) this.deselect(seat.id);
     else if (this.#add(seat.id)) this.#changed();
@@ -519,7 +737,13 @@ export class SeatMap {
   }
 
   #changed(extra: Partial<SeatMapEvents['change']> = {}): void {
-    this.#emit('change', { selected: this.selected.map((id) => this.expanded.byId.get(id)!), ...extra });
+    if (this.#lod) this.#syncSeats(this.#pz.view, this.#pz.scale, true);
+    const payload: SeatMapEvents['change'] = {
+      selected: this.selected.map((id) => this.expanded.byId.get(id)!),
+      ...(this.expanded.areas.length > 0 && { areas: this.selectedAreas }),
+      ...extra,
+    };
+    this.#emit('change', payload);
     void this.#check();
   }
 
@@ -588,13 +812,122 @@ export class SeatMap {
     g.dataset.status = status;
     g.toggleAttribute('data-dim', this.#dim(seat));
     g.setAttribute('aria-label', this.#aria(seat, status));
-    if (SELECTABLE.includes(status)) {
+    if (this.#selectableStatus(status)) {
       g.setAttribute('aria-pressed', String(status === 'selected'));
       g.removeAttribute('aria-disabled');
     } else {
       g.removeAttribute('aria-pressed');
       g.setAttribute('aria-disabled', 'true');
     }
+  }
+
+  #drawCtx(): DrawContext {
+    return {
+      chart: this.#opts.chart,
+      ex: this.expanded,
+      slots: this.#slots,
+      strings: this.strings,
+      numerals: this.#opts.numerals,
+      floor: this.#floor,
+      attrs: (seat) => {
+        const status = this.status(seat.id);
+        const state = this.#selectableStatus(status) ? `aria-pressed="${status === 'selected'}"` : 'aria-disabled="true"';
+        return ` data-status="${status}" aria-label="${esc(this.#aria(seat, status))}" ${state}${this.#dim(seat) ? ' data-dim=""' : ''}`;
+      },
+    };
+  }
+
+  #indexSeats(mounted = true): void {
+    this.#els.clear();
+    if (!mounted) return;
+    this.#seatsGroup.querySelectorAll<SVGGElement>('.seatjs-seat').forEach((g) => this.#els.set(g.dataset.id!, g));
+    const focused = (this.#focusId && this.#els.get(this.#focusId)) || this.#els.values().next().value;
+    if (focused) focused.tabIndex = 0;
+  }
+
+  #onFloor = (item: { floor?: string }) => this.#floor == null || item.floor === undefined || item.floor === this.#floor;
+
+  #buildFloor(): void {
+    this.#floorSeats = this.#floor == null ? this.expanded.seats : this.expanded.seats.filter(this.#onFloor);
+    this.#floorSections = this.#floor == null ? this.expanded.sections : this.expanded.sections.filter(this.#onFloor);
+    this.#floorRows = this.#floor == null ? this.expanded.rows : this.expanded.rows.filter(this.#onFloor);
+    this.#cull = this.#floorSeats.length >= CULL_SEATS;
+    this.#useLod = this.#floorSeats.length >= LOD_SEATS && this.#floorSections.length > 0;
+    this.#cullBox = null;
+    this.#grid.clear();
+    if (this.#cull) {
+      for (const s of this.#floorSeats) {
+        const k = (Math.floor(s.x / CELL) + 32768) * 65536 + (Math.floor(s.y / CELL) + 32768);
+        let bucket = this.#grid.get(k);
+        if (!bucket) this.#grid.set(k, (bucket = []));
+        bucket.push(s);
+      }
+    }
+  }
+
+  #syncSeats(view: View, scale: number, force = false): void {
+    const W = this.#viewport.clientWidth;
+    const H = this.#viewport.clientHeight;
+    const wantLod = this.#useLod && (W ? view.k * SEAT_SIZE < LOD_PX : scale <= 1.01);
+    if (this.#overviewBtn) this.#overviewBtn.hidden = !(this.#useLod && !wantLod);
+    if (!this.#cull && !this.#useLod) return;
+
+    if (wantLod) {
+      if (this.#lod && !force) return;
+      this.#lod = true;
+      this.#cullBox = null;
+      this.root.toggleAttribute('data-lod', true);
+      this.#rowsGroup.setAttribute('hidden', '');
+      const stats = new Map<string, SectionStat>();
+      for (const sec of this.#floorSections) {
+        let avail = 0;
+        for (const id of sec.seatIds) if (this.#selectable(id)) avail++;
+        stats.set(sec.label, { avail, total: sec.seatIds.length });
+      }
+      this.#seatsGroup.innerHTML = drawSectionOverview(this.#floorSections, stats, {
+        slots: this.#slots,
+        strings: this.strings,
+        numerals: this.#opts.numerals,
+      });
+      this.#els.clear();
+      return;
+    }
+
+    const wasLod = this.#lod;
+    if (wasLod) {
+      this.#lod = false;
+      this.root.toggleAttribute('data-lod', false);
+      this.#rowsGroup.removeAttribute('hidden');
+    }
+    if (!this.#cull) return;
+
+    const vw = W ? W / view.k : this.expanded.bounds.width;
+    const vh = H ? H / view.k : this.expanded.bounds.height;
+    const vx = W ? view.x : this.expanded.bounds.x;
+    const vy = H ? view.y : this.expanded.bounds.y;
+    if (!force && !wasLod && this.#cullBox && Math.abs(view.k - this.#cullK) / (this.#cullK || 1) < 0.25) {
+      const cb = this.#cullBox;
+      const m = W ? 40 / view.k : 0;
+      if (vx >= cb.x + m && vy >= cb.y + m && vx + vw <= cb.x + cb.width - m && vy + vh <= cb.y + cb.height - m) return;
+    }
+    const pad = W ? 200 / view.k : 0;
+    const x0 = vx - pad;
+    const y0 = vy - pad;
+    const x1 = vx + vw + pad;
+    const y1 = vy + vh + pad;
+    this.#cullBox = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    this.#cullK = view.k;
+
+    const visible: Seat[] = [];
+    for (let cx = Math.floor(x0 / CELL), cx1 = Math.floor(x1 / CELL); cx <= cx1; cx++) {
+      for (let cy = Math.floor(y0 / CELL), cy1 = Math.floor(y1 / CELL); cy <= cy1; cy++) {
+        const bucket = this.#grid.get((cx + 32768) * 65536 + (cy + 32768));
+        if (!bucket) continue;
+        for (const s of bucket) if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) visible.push(s);
+      }
+    }
+    this.#seatsGroup.innerHTML = drawSeats(this.#drawCtx(), visible);
+    this.#indexSeats();
   }
 
   #tapPx(): readonly [number, number] {
@@ -605,9 +938,10 @@ export class SeatMap {
     const W = this.#viewport.clientWidth;
     const H = this.#viewport.clientHeight;
     if (W && H) this.#svg.setAttribute('viewBox', `${view.x} ${view.y} ${W / view.k} ${H / view.k}`);
+    this.#syncSeats(view, scale);
     const seatPx = view.k * SEAT_SIZE;
     const measured = W > 0;
-    const tapZoom = measured && seatPx < this.#tapPx()[0];
+    const tapZoom = measured && !this.#lod && seatPx < this.#tapPx()[0];
     this.root.dataset.numbers = !measured || seatPx >= MIN_NUMBER_PX ? 'on' : 'off';
     this.root.toggleAttribute('data-zoomed', scale > 1.01);
     this.root.toggleAttribute('data-tap-zoom', tapZoom);
@@ -641,12 +975,14 @@ export class SeatMap {
       const edge = view.x + 16 / view.k;
       const offX = this.#viewport.offsetLeft;
       const offY = this.#viewport.offsetTop;
-      for (const row of this.expanded.rows) {
-        if (row.labels === 'none') continue;
-        const [a, b] = row.start.x <= row.end.x ? [row.start, row.end] : [row.end, row.start];
-        if (a.x >= edge || b.x <= edge) continue;
-        const y = (a.y + ((edge - a.x) / (b.x - a.x)) * (b.y - a.y) - view.y) * view.k;
-        if (y > 12 && y < H - 12) html += `<span class="seatjs-pin" style="left:${offX + 4}px;top:${offY + y}px">${esc(digits(row.label, this.#opts.numerals))}</span>`;
+      if (!this.#lod) {
+        for (const row of this.#floorRows) {
+          if (row.labels === 'none') continue;
+          const [a, b] = row.start.x <= row.end.x ? [row.start, row.end] : [row.end, row.start];
+          if (a.x >= edge || b.x <= edge) continue;
+          const y = (a.y + ((edge - a.x) / (b.x - a.x)) * (b.y - a.y) - view.y) * view.k;
+          if (y > 12 && y < H - 12) html += `<span class="seatjs-pin" style="left:${offX + 4}px;top:${offY + y}px">${esc(digits(row.label, this.#opts.numerals))}</span>`;
+        }
       }
       const st = this.#stage;
       if (st) {
@@ -673,6 +1009,16 @@ export class SeatMap {
 
   #onClick = (e: MouseEvent) => {
     if (this.#pz.dragged) return;
+    const lodEl = (e.target as Element | null)?.closest?.('.seatjs-section-lod') as SVGGElement | null;
+    if (lodEl?.dataset.section !== undefined) {
+      this.zoomTo(lodEl.dataset.section);
+      return;
+    }
+    const areaEl = (e.target as Element | null)?.closest?.('.seatjs-area') as SVGGElement | null;
+    if (areaEl?.dataset.area && !this.#opts.popover) {
+      this.#clickArea(areaEl.dataset.area);
+      return;
+    }
     const seatPx = this.#pz.view.k * SEAT_SIZE;
     const [min, target] = this.#tapPx();
     // Seats too small to hit reliably (a big hall on a phone): zoom to the tap first.
@@ -694,11 +1040,22 @@ export class SeatMap {
     if (added && type && type !== 'mouse') this.#showTip(seat, TIP_MS);
   };
 
+  #clickArea(label: string): void {
+    const before = this.#areas.get(label) ?? 0;
+    this.selectArea(label, before + 1);
+    const after = this.#areas.get(label) ?? 0;
+    if (after !== before) {
+      const msg = this.strings.areaSelected(label, after);
+      this.#live.textContent = msg;
+      this.notify(msg);
+    }
+  }
+
   #onOver = (e: PointerEvent) => {
     const seat = this.#seatAt(e.target);
     if (!seat || seat === this.#seatAt(e.relatedTarget)) return;
     this.#emit('hover', { seat });
-    if (e.pointerType === 'mouse' && SELECTABLE.includes(this.status(seat.id)) && this.root.dataset.numbers === 'on') this.#showTip(seat);
+    if (e.pointerType === 'mouse' && this.#selectableStatus(this.status(seat.id)) && this.root.dataset.numbers === 'on') this.#showTip(seat);
   };
 
   #onOut = (e: PointerEvent) => {
@@ -738,6 +1095,20 @@ export class SeatMap {
   };
 
   #onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const lodEl = (e.target as Element | null)?.closest?.('.seatjs-section-lod') as SVGGElement | null;
+      if (lodEl?.dataset.section !== undefined) {
+        e.preventDefault();
+        this.zoomTo(lodEl.dataset.section);
+        return;
+      }
+      const areaEl = (e.target as Element | null)?.closest?.('.seatjs-area') as SVGGElement | null;
+      if (areaEl?.dataset.area && !this.#opts.popover) {
+        e.preventDefault();
+        this.#clickArea(areaEl.dataset.area);
+        return;
+      }
+    }
     const seat = this.#seatAt(e.target);
     if (!seat) return;
     if (e.key === 'Escape') return this.#hideTip();
@@ -786,7 +1157,7 @@ export class SeatMap {
   #neighbour(from: Seat, dx: number, dy: number): Seat | undefined {
     let best: Seat | undefined;
     let bestScore = Infinity;
-    for (const s of this.expanded.seats) {
+    for (const s of this.#floorSeats) {
       const vx = s.x - from.x;
       const vy = s.y - from.y;
       const ahead = vx * dx + vy * dy;
@@ -832,6 +1203,9 @@ export class SeatMap {
       legend: this.#opts.legend,
       popover: this.#opts.popover,
       cart: this.#opts.cart,
+      minimap: this.#opts.minimap,
+      floors: this.#opts.floors ?? ((this.#opts.chart.floors?.length ?? 0) > 1),
+      admin: this.mode === 'admin',
     };
     for (const name of Object.keys(ui) as (keyof typeof ui)[]) {
       const opt = wanted[name];
@@ -868,7 +1242,7 @@ const CSS = `
 @media (pointer:coarse){.seatjs-viewport{min-block-size:var(--seatjs-min-height,min(60vh,480px))}}
 .seatjs-svg{display:block;inline-size:100%;block-size:100%;outline:none}
 .seatjs-svg text{font-family:inherit;font-weight:600}
-${PALETTE.map((c, i) => `.seatjs-seat[data-palette="${i}"]{color:var(--seatjs-palette-${i},light-dark(${c},${PALETTE_DARK[i]}))}`).join('')}
+${PALETTE.map((c, i) => `.seatjs-seat[data-palette="${i}"],.seatjs-section-lod[data-palette="${i}"]{color:var(--seatjs-palette-${i},light-dark(${c},${PALETTE_DARK[i]}))}`).join('')}
 .seatjs-seat{cursor:pointer;outline:none;transition:opacity .15s;--seatjs-ink:light-dark(#fff,#0f172a)}
 .seatjs-seat[color]{--seatjs-ink:#fff}
 .seatjs-seat[data-ink=dark]{--seatjs-ink:#0f172a}
@@ -880,8 +1254,16 @@ ${PALETTE.map((c, i) => `.seatjs-seat[data-palette="${i}"]{color:var(--seatjs-pa
 .seatjs-seat[data-status=selected] text{fill:var(--seatjs-on-selected,var(--seatjs-ink))}
 .seatjs-seat[data-status=heldByMe] rect{stroke-dasharray:4 3}
 .seatjs-seat${TAKEN}{cursor:not-allowed}
+.seatjs[data-mode=admin] .seatjs-seat${TAKEN}{cursor:pointer}
 .seatjs-seat${TAKEN} rect{fill:var(--seatjs-taken-fill,var(--seatjs-hatch));stroke:none}
 .seatjs-seat${TAKEN} text{fill:var(--seatjs-taken-text,light-dark(#64748b,#94a3b8))}
+.seatjs-section-lod,.seatjs-area{cursor:pointer;outline:none}
+.seatjs-section-lod>:first-child{fill:currentColor;stroke:currentColor;stroke-width:2}
+.seatjs-section-lod[data-sold-out]{color:var(--seatjs-taken,light-dark(#cbd5e1,#334155))}
+.seatjs-section-lod:hover>:first-child{fill-opacity:.95}
+.seatjs-section-lod text{fill:var(--seatjs-pin-text,light-dark(#0f172a,#f8fafc));pointer-events:none}
+.seatjs-section-sub{font-weight:500;opacity:.85}
+.seatjs-overview{position:absolute;z-index:2;inset-block-start:8px;inset-inline-start:8px;padding:6px 12px;border:0;border-radius:999px;background:var(--seatjs-pin-bg,light-dark(rgb(255 255 255/.95),rgb(15 23 42/.95)));color:var(--seatjs-pin-text,light-dark(#0f172a,#f8fafc));font:600 12px/1 inherit;cursor:pointer;box-shadow:0 1px 4px rgb(0 0 0/.2)}
 .seatjs-hatch rect{fill:var(--seatjs-taken,light-dark(#cbd5e1,#334155))}
 .seatjs-hatch path{stroke:var(--seatjs-taken-line,light-dark(#e2e8f0,#475569));stroke-width:2}
 .seatjs-seat[data-status=hidden]{display:none}

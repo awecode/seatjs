@@ -1,4 +1,4 @@
-import { esc, expandChart, num, SEAT_SIZE, tableSize, type Chart, type ChartObject, type ExpandedChart, type Seat } from './chart';
+import { esc, expandChart, num, SEAT_SIZE, tableSize, type Chart, type ChartObject, type ExpandedChart, type ExpandedSection, type Seat } from './chart';
 import type { SeatStatus } from './seatmap';
 import { en, type SeatStrings } from './strings';
 
@@ -53,6 +53,7 @@ export function categorySlots(chart: Chart, ex: ExpandedChart): Map<string, stri
   const out = new Map<string, string | number>();
   chart.categories?.forEach((c, i) => out.set(c.key, c.color ?? i % PALETTE.length));
   for (const s of ex.seats) if (s.category !== undefined && !out.has(s.category)) out.set(s.category, out.size % PALETTE.length);
+  for (const a of ex.areas) if (a.category !== undefined && !out.has(a.category)) out.set(a.category, out.size % PALETTE.length);
   return out;
 }
 
@@ -74,35 +75,41 @@ export interface DrawContext {
   status?: (id: string) => SeatStatus;
   /** Browser: per-seat status and ARIA attributes, written into the markup so the first paint needs no DOM pass. */
   attrs?: (seat: Seat) => string;
+  /** Active floor key; when set, only objects/rows/seats on this floor (or without a floor) are drawn. */
+  floor?: string | null;
+  /** Explicit seat subset to draw (for viewport culling or LOD). */
+  seats?: Seat[];
 }
 
 const TAKEN: SeatStatus[] = ['held', 'booked', 'notForSale'];
+const onFloor = (item: { floor?: string }, floor?: string | null) => floor == null || item.floor === undefined || item.floor === floor;
 
 /** The `<svg>` contents: decoration, row labels, then seats. */
 export function drawChart(ctx: DrawContext): string {
   let objects = '';
-  for (const o of ctx.chart.objects) objects += drawObject(o, ctx);
+  for (const o of ctx.chart.objects) if (onFloor(o, ctx.floor)) objects += drawObject(o, ctx);
   let rows = '';
   const fill = ctx.scheme ? ` fill="${ctx.scheme.muted}" font-size="12"` : '';
   for (const row of ctx.ex.rows) {
+    if (!onFloor(row, ctx.floor)) continue;
+    const meta = ctx.scheme ? '' : ` data-row="${esc(row.label)}"${row.section !== undefined ? ` data-section="${esc(row.section)}"` : ''}`;
     const at = [row.labels !== 'end' && row.labels !== 'none' && row.start, row.labels !== 'start' && row.labels !== 'none' && row.end];
-    for (const p of at) if (p) rows += `<text class="seatjs-row" x="${num(p.x)}" y="${num(p.y)}" text-anchor="middle" dominant-baseline="central"${fill}>${esc(digits(row.label, ctx.numerals))}</text>`;
+    for (const p of at) if (p) rows += `<text class="seatjs-row"${meta} x="${num(p.x)}" y="${num(p.y)}" text-anchor="middle" dominant-baseline="central"${fill}>${esc(digits(row.label, ctx.numerals))}</text>`;
   }
-  return `<g class="seatjs-objects">${objects}</g><g class="seatjs-rows" aria-hidden="true">${rows}</g><g class="seatjs-seats">${drawSeats(ctx)}</g>`;
+  const list = ctx.seats ?? (ctx.floor != null ? ctx.ex.seats.filter((s) => onFloor(s, ctx.floor)) : ctx.ex.seats);
+  return `<g class="seatjs-objects">${objects}</g><g class="seatjs-rows" aria-hidden="true">${rows}</g><g class="seatjs-seats">${drawSeats(ctx, list)}</g>`;
 }
 
 /**
- * Every seat's markup, in chart order, each section row wrapped in a labelled group. The one place
- * seats are drawn: phase 2's level of detail and viewport culling replace this with "only seats in
- * view, or section shapes when zoomed out"; the renderer's per-seat `#paint` already tolerates
- * seats that have no element.
+ * Seat markup, in chart order, each section row wrapped in a labelled group. Accepts a subset
+ * for viewport culling on large charts.
  */
-function drawSeats(ctx: DrawContext): string {
+export function drawSeats(ctx: DrawContext, list: readonly Seat[] = ctx.seats ?? ctx.ex.seats): string {
   let out = '';
   let open: Seat | undefined; // first seat of the open row group
   const s = SEAT_SIZE - 2;
   const k = ctx.scheme;
-  for (const seat of ctx.ex.seats) {
+  for (const seat of list) {
     if (open && (seat.row === undefined || seat.ref.object !== open.ref.object || seat.ref.row !== open.ref.row)) (out += '</g>'), (open = undefined);
     if (!open && seat.row !== undefined) {
       open = seat;
@@ -138,6 +145,41 @@ function drawSeats(ctx: DrawContext): string {
       `<text transform="rotate(${-r})" text-anchor="middle" dominant-baseline="central"${text}>${esc(digits(seat.label, ctx.numerals))}</text></g>`;
   }
   return open ? out + '</g>' : out;
+}
+
+export interface SectionStat {
+  avail: number;
+  total: number;
+}
+
+/** Zoomed-out stadium overview: one clickable shape per section, coloured by category and availability. */
+export function drawSectionOverview(
+  sections: readonly ExpandedSection[],
+  stats: Map<string, SectionStat>,
+  ctx: Pick<DrawContext, 'slots' | 'strings' | 'numerals' | 'scheme'>,
+): string {
+  let out = '';
+  const k = ctx.scheme;
+  for (const sec of sections) {
+    const st = stats.get(sec.label) ?? { avail: 0, total: sec.seatIds.length };
+    const soldOut = st.avail <= 0;
+    const op = soldOut ? 0.25 : +(0.25 + 0.65 * (st.total ? st.avail / st.total : 0)).toFixed(2);
+    const slot = sec.category !== undefined ? ctx.slots.get(sec.category) : undefined;
+    const paint = k ? '' : typeof slot === 'number' ? ` data-palette="${slot}"` : slot !== undefined ? ` color="${esc(slot)}"` : '';
+    const fill = k ? ` fill="${soldOut ? k.taken : esc(typeof slot === 'number' ? k.palette[slot]! : slot ?? k.stageText)}"` : '';
+    const b = sec.bounds;
+    const shape = sec.outline?.length
+      ? `<polygon points="${sec.outline.map((p) => `${num(p.x)},${num(p.y)}`).join(' ')}"${fill} fill-opacity="${op}"/>`
+      : `<rect x="${num(b.x)}" y="${num(b.y)}" width="${num(b.width)}" height="${num(b.height)}" rx="12"${fill} fill-opacity="${op}"/>`;
+    const cx = num(b.x + b.width / 2);
+    const cy = b.y + b.height / 2;
+    const fs = num(Math.max(14, Math.min(b.width * 0.14, b.height * 0.22, 64)));
+    const sfs = num(Math.max(11, fs * 0.62));
+    const sub = soldOut ? ctx.strings.soldOut : digits(ctx.strings.availableCount(st.avail), ctx.numerals);
+    const title = sec.label || ctx.strings.map;
+    out += `<g class="seatjs-section-lod" data-section="${esc(sec.label)}"${paint}${soldOut ? ' data-sold-out=""' : ''} tabindex="0" role="button" aria-label="${esc(`${title}, ${sub}`)}">${shape}<text x="${cx}" y="${num(cy - sfs * 0.45)}" font-size="${fs}" text-anchor="middle" dominant-baseline="central">${esc(title)}</text><text class="seatjs-section-sub" x="${cx}" y="${num(cy + fs * 0.65)}" font-size="${sfs}" text-anchor="middle" dominant-baseline="central">${esc(sub)}</text></g>`;
+  }
+  return out;
 }
 
 /** A stage outline centred on the origin: a flat back and a front edge that bows towards the seats. */
@@ -183,7 +225,8 @@ export function drawObject(o: ChartObject, ctx: Pick<DrawContext, 'strings' | 's
   // Tracking suits Latin caps but splits Devanagari conjuncts (म ञ्च), so only ASCII labels get it.
   const spacing = kind === 'stage' && /^[\x20-\x7e]*$/.test(text) ? ' letter-spacing="4"' : '';
   const label = text ? `<text text-anchor="middle" dominant-baseline="central" y="${kind === 'stage' ? h / 2 - 10 : 0}"${ink}${spacing}>${esc(text)}</text>` : '';
-  return `<g class="seatjs-${kind === 'stage' ? 'stage' : o.type === 'area' ? 'area' : 'shape'}" ${t}>${body}${label}</g>`;
+  const areaAttrs = o.type === 'area' ? ` data-area="${esc(o.label)}" role="button" tabindex="0"` : '';
+  return `<g class="seatjs-${kind === 'stage' ? 'stage' : o.type === 'area' ? 'area' : 'shape'}"${areaAttrs} ${t}>${body}${label}</g>`;
 }
 
 export interface RenderSvgOptions {

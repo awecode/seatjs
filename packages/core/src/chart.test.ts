@@ -95,6 +95,49 @@ describe('expandChart', () => {
     const { bounds } = expandChart({ objects: [{ type: 'shape', x: 0, y: 0, width: 100, height: 20 }] });
     expect(bounds).toEqual({ x: -58, y: -18, width: 116, height: 36 });
   });
+
+  it('collects expanded sections (with transformed outline), areas, and table bookAsWhole', () => {
+    const { sections, areas, seats } = expandChart({
+      objects: [
+        {
+          type: 'section',
+          label: 'East',
+          x: 100,
+          y: 200,
+          floor: 'g',
+          zone: 'lower',
+          category: 'gold',
+          outline: [{ x: -50, y: -20 }, { x: 50, y: -20 }, { x: 50, y: 60 }, { x: -50, y: 60 }],
+          rows: [{ count: 2 }],
+        },
+        { type: 'area', label: 'Lawn', x: 300, y: 400, width: 120, height: 80, capacity: 50, floor: 'g', category: 'ga' },
+        { type: 'table', label: 'VIP1', seats: 4, bookAsWhole: true },
+      ],
+    });
+    expect(sections).toHaveLength(1);
+    expect(sections[0]).toMatchObject({
+      label: 'East',
+      object: 0,
+      floor: 'g',
+      zone: 'lower',
+      category: 'gold',
+      seatIds: ['East-A-1', 'East-A-2'],
+    });
+    expect(sections[0]!.outline).toEqual([
+      { x: 50, y: 180 },
+      { x: 150, y: 180 },
+      { x: 150, y: 260 },
+      { x: 50, y: 260 },
+    ]);
+    expect(sections[0]!.bounds.x).toBeLessThanOrEqual(50);
+    expect(sections[0]!.bounds.width).toBeGreaterThanOrEqual(100);
+    expect(areas).toEqual([
+      { label: 'Lawn', object: 1, floor: 'g', zone: undefined, category: 'ga', capacity: 50, bounds: { x: 240, y: 360, width: 120, height: 80 } },
+    ]);
+    const tableSeats = seats.filter((s) => s.table === 'VIP1');
+    expect(tableSeats).toHaveLength(4);
+    expect(tableSeats.every((s) => s.bookAsWhole)).toBe(true);
+  });
 });
 
 describe('labels', () => {

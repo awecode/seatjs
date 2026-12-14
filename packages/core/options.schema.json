@@ -10,9 +10,16 @@
     "status": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "#/definitions/SeatStatus"
+        "anyOf": [
+          {
+            "$ref": "#/definitions/SeatStatus"
+          },
+          {
+            "type": "number"
+          }
+        ]
       },
-      "description": "Host-owned statuses by seat ID. Unlisted seats are `available`; `selected` preselects."
+      "description": "Host-owned statuses by seat ID, or remaining capacity (number) by GA area label. Unlisted seats are `available`; `selected` preselects."
     },
     "selected": {
       "type": "array",
@@ -31,6 +38,28 @@
     "maxSelected": {
       "$ref": "#/definitions/MaxSelected",
       "description": "Most seats one booking may hold, overall and per category. Reaching it emits `limit`."
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "buyer",
+        "admin"
+      ],
+      "description": "Interaction mode: `buyer` enforces status and `maxSelected`; `admin` lets staff pick any non-hidden seat with no max.",
+      "default": "buyer"
+    },
+    "floor": {
+      "type": "string",
+      "description": "Active floor key for multi-floor charts. Defaults to the first floor if `chart.floors` is set."
+    },
+    "floors": {
+      "type": "boolean",
+      "description": "Floor switcher tabs for multi-floor charts (lazy chunk). Defaults to `true` when `chart.floors.length > 1`."
+    },
+    "minimap": {
+      "type": "boolean",
+      "description": "Zoomed-in overview minimap (lazy chunk).",
+      "default": false
     },
     "rules": {
       "type": "object",

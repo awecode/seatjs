@@ -181,6 +181,144 @@ describe('SeatMap', () => {
     expect(map.zoomTo('N', false)).toBe(true);
     expect(map.zoomTo('missing')).toBe(false);
   });
+
+  it('toggles bookAsWhole tables together and enforces maxSelected without partial picks', () => {
+    const tableChart: Chart = {
+      objects: [{ type: 'table', label: 'T1', seats: 4, bookAsWhole: true, category: 'gold' }],
+    };
+    const { map, click } = make({ chart: tableChart, maxSelected: 3 });
+    const limit = vi.fn();
+    map.on('limit', limit);
+    click('T1-1');
+    expect(map.selected).toEqual([]);
+    expect(limit).toHaveBeenCalledOnce();
+
+    const ok = make({ chart: tableChart, maxSelected: 4 });
+    const change = vi.fn();
+    ok.map.on('change', change);
+    ok.click('T1-2');
+    expect(ok.map.selected).toEqual(['T1-1', 'T1-2', 'T1-3', 'T1-4']);
+    expect(change).toHaveBeenCalledTimes(1);
+    ok.click('T1-3');
+    expect(ok.map.selected).toEqual([]);
+    expect(change).toHaveBeenCalledTimes(2);
+  });
+
+  it('supports GA areas: remaining capacity, selectArea, maxSelected, and click increment', () => {
+    const gaChart: Chart = {
+      objects: [
+        { type: 'section', label: 'S', rows: [{ count: 2 }] },
+        { type: 'area', label: 'Standing', x: 0, y: 120, width: 200, height: 60, capacity: 10, category: 'ga' },
+      ],
+    };
+    const { map } = make({ chart: gaChart, status: { Standing: 3 }, maxSelected: 4 });
+    const change = vi.fn();
+    map.on('change', change);
+    expect(map.areaRemaining('Standing')).toBe(3);
+    map.selectArea('Standing', 5);
+    expect(map.selectedAreas).toEqual({ Standing: 3 });
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ areas: { Standing: 3 } }));
+    map.selectArea('Standing', 0);
+    expect(map.selectedAreas).toEqual({});
+    map.select(['S-A-1', 'S-A-2']);
+    map.selectArea('Standing', 3); // clamped to 2 by maxSelected=4 (2 seats + 2 GA)
+    expect(map.selectedAreas).toEqual({ Standing: 2 });
+    map.selectArea('Standing', 0);
+    const areaEl = map.root.querySelector<SVGGElement>('.seatjs-area[data-area="Standing"]')!;
+    areaEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(map.selectedAreas).toEqual({ Standing: 1 });
+    map.setStatus({ Standing: 0 });
+    expect(map.areaRemaining('Standing')).toBe(0);
+    expect(map.selectedAreas).toEqual({});
+  });
+
+  it('filters floors and emits floor events on setFloor', () => {
+    const floorChart: Chart = {
+      floors: [
+        { key: 'g', label: 'Ground' },
+        { key: 'b', label: 'Balcony' },
+      ],
+      objects: [
+        { type: 'shape', shape: 'stage', y: -60, width: 200, height: 30 },
+        { type: 'section', label: 'G', floor: 'g', rows: [{ count: 2 }] },
+        { type: 'section', label: 'B', floor: 'b', rows: [{ count: 3 }] },
+      ],
+    };
+    const { map } = make({ chart: floorChart });
+    const onFloor = vi.fn();
+    map.on('floor', onFloor);
+    expect(map.activeFloor).toBe('g');
+    expect(map.root.querySelectorAll('.seatjs-seat')).toHaveLength(2);
+    expect(map.root.querySelector('.seatjs-stage')).toBeTruthy();
+    map.setFloor('b');
+    expect(map.activeFloor).toBe('b');
+    expect(map.root.querySelectorAll('.seatjs-seat')).toHaveLength(3);
+    expect(map.root.querySelector('.seatjs-stage')).toBeTruthy();
+    expect(onFloor).toHaveBeenCalledWith({ floor: 'b' });
+  });
+
+  it('admin mode selects taken seats with no maxSelected cap and provides batch helpers', () => {
+    const { map, click } = make({
+      mode: 'admin',
+      maxSelected: 1,
+      status: { 'N-A-1': 'booked', 'N-A-2': 'held', 'N-A-3': 'notForSale', 'N-A-4': 'hidden' },
+    });
+    expect(map.mode).toBe('admin');
+    click('N-A-1');
+    click('N-A-2');
+    click('N-A-3');
+    click('N-A-4'); // hidden stays unselectable
+    expect(map.selected).toEqual(['N-A-1', 'N-A-2', 'N-A-3']);
+    const change = vi.fn();
+    map.on('change', change);
+    map.selectRow('B', 'N');
+    expect(map.selected).toHaveLength(7);
+    expect(change).toHaveBeenCalledTimes(1);
+    map.selectRow('B', 'N');
+    expect(map.selected).toHaveLength(3);
+    map.selectSection('N');
+    expect(map.selected).toHaveLength(7); // all non-hidden seats in N
+    map.selectMany(['N-A-1', 'N-A-2'], 'remove');
+    expect(map.selected).toHaveLength(5);
+    expect(map.view).toMatchObject({ k: expect.any(Number) });
+    expect(map.screenToChart(0, 0)).toEqual({ x: expect.any(Number), y: expect.any(Number) });
+  });
+
+  it('uses section overview LOD when zoomed out on large charts and culls seats when zoomed in', async () => {
+    const stadium: Chart = {
+      objects: Array.from({ length: 8 }, (_, i) => ({
+        type: 'section' as const,
+        label: `S${i + 1}`,
+        x: (i % 4) * 1400,
+        y: Math.floor(i / 4) * 1000,
+        rows: Array.from({ length: 20 }, () => ({ count: 25 })), // 500 seats per section = 4,000 seats
+      })),
+    };
+    const wSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    const hSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    try {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const map = new SeatMap(el, { chart: stadium, controls: false });
+      maps.push(map);
+      // Zoomed out overview LOD: 8 section shapes, 0 individual seat DOM nodes.
+      expect(map.root.querySelectorAll('.seatjs-section-lod')).toHaveLength(8);
+      expect(map.root.querySelectorAll('.seatjs-seat')).toHaveLength(0);
+      // Click section S1 to zoom in -> switches to culled seat rendering (far fewer than 4,000 DOM nodes).
+      const s1 = map.root.querySelector<SVGGElement>('.seatjs-section-lod[data-section="S1"]')!;
+      s1.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await vi.waitFor(() => {
+        expect(map.root.querySelectorAll('.seatjs-section-lod')).toHaveLength(0);
+        const mounted = map.root.querySelectorAll('.seatjs-seat').length;
+        expect(mounted).toBeGreaterThan(0);
+        expect(mounted).toBeLessThan(1500);
+      });
+      expect(map.root.querySelector<HTMLButtonElement>('.seatjs-overview')!.hidden).toBe(false);
+    } finally {
+      wSpy.mockRestore();
+      hSpy.mockRestore();
+    }
+  });
 });
 
 describe('renderSvg', () => {

@@ -259,6 +259,8 @@ export interface Seat {
   accessible?: boolean;
   companion?: boolean;
   restrictedView?: boolean;
+  /** True when the seat belongs to a `bookAsWhole` table. */
+  bookAsWhole?: boolean;
   /**
    * Where the seat comes from: `chart.objects[object]`, then for a section `rows[row]` and the
    * 1-based `position` that keys `Row.seats`. Table chairs have row 0 and the chair number; a booth
@@ -270,6 +272,7 @@ export interface Seat {
 /** A row as drawn: where its labels sit and which seats it holds, in order. */
 export interface RowLine {
   section?: string;
+  floor?: string;
   label: string;
   seats: string[];
   /** Label anchors one seat-spacing beyond each end. */
@@ -287,10 +290,34 @@ export interface Rect {
   height: number;
 }
 
+export interface ExpandedSection {
+  label: string;
+  object: number;
+  floor?: string;
+  zone?: string;
+  category?: string;
+  /** Section outline transformed into chart coordinates. */
+  outline?: Point[];
+  bounds: Rect;
+  seatIds: string[];
+}
+
+export interface ExpandedArea {
+  label: string;
+  object: number;
+  floor?: string;
+  zone?: string;
+  category?: string;
+  capacity: number;
+  bounds: Rect;
+}
+
 export interface ExpandedChart {
   seats: Seat[];
   byId: Map<string, Seat>;
   rows: RowLine[];
+  sections: ExpandedSection[];
+  areas: ExpandedArea[];
   /** Everything drawn, padded. */
   bounds: Rect;
 }
@@ -377,22 +404,31 @@ export function expandChart(chart: Chart): ExpandedChart {
 
   const seats: Seat[] = [];
   const rows: RowLine[] = [];
-  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-  const grow = (p: Point, r: number) => {
-    box.x0 = Math.min(box.x0, p.x - r);
-    box.y0 = Math.min(box.y0, p.y - r);
-    box.x1 = Math.max(box.x1, p.x + r);
-    box.y1 = Math.max(box.y1, p.y + r);
+  const sections: ExpandedSection[] = [];
+  const areas: ExpandedArea[] = [];
+  type Box = { x0: number; y0: number; x1: number; y1: number };
+  const makeBox = (): Box => ({ x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+  const box = makeBox();
+  const growTo = (b: Box, p: Point, r: number) => {
+    b.x0 = Math.min(b.x0, p.x - r);
+    b.y0 = Math.min(b.y0, p.y - r);
+    b.x1 = Math.max(b.x1, p.x + r);
+    b.y1 = Math.max(b.y1, p.y + r);
   };
+  const grow = (p: Point, r: number) => growTo(box, p, r);
   // Corners of a w×h box centred at the object's origin, rotated with it.
-  const growBox = (o: Placed, w: number, h: number) => {
-    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) grow(place({ x: (sx * w) / 2, y: (sy * h) / 2 }, o), 0);
+  const growBox = (o: Placed, w: number, h: number, b: Box = box) => {
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) growTo(b, place({ x: (sx * w) / 2, y: (sy * h) / 2 }, o), 0);
   };
+  const rectOf = (b: Box, pad = 0): Rect =>
+    b.x0 === Infinity ? { x: 0, y: 0, width: 0, height: 0 } : { x: b.x0 - pad, y: b.y0 - pad, width: b.x1 - b.x0 + 2 * pad, height: b.y1 - b.y0 + 2 * pad };
   const seatR = SEAT_SIZE * 0.71; // half-diagonal: covers any rotation
 
   chart.objects.forEach((o, object) => {
     const where = { floor: o.floor, zone: o.zone };
     if (o.type === 'section') {
+      const sbox = makeBox();
+      const seatIds: string[] = [];
       const spacing = o.seatSpacing ?? SPACING;
       const gapSize = o.gapSize ?? GAP;
       const rowLabels = labels(o.rowLabels, o.rows.length, 'letters');
@@ -440,7 +476,9 @@ export function expandChart(chart: Chart): ExpandedChart {
           if (over?.restrictedView) seat.restrictedView = true;
           seats.push(seat);
           ids.push(seat.id);
+          seatIds.push(seat.id);
           grow(p, seatR);
+          growTo(sbox, p, seatR);
         }
         if (!ids.length) return;
         const start = place(at(-spacing), o);
@@ -448,7 +486,18 @@ export function expandChart(chart: Chart): ExpandedChart {
         const show = o.rowLabelPosition ?? 'both';
         if (show === 'both' || show === 'start') grow(start, 12);
         if (show === 'both' || show === 'end') grow(end, 12);
-        rows.push({ section: o.label, label: rowLabel, seats: ids, start, end, labels: show, pitch: num(spacing) });
+        rows.push({ section: o.label, floor: o.floor, label: rowLabel, seats: ids, start, end, labels: show, pitch: num(spacing) });
+      });
+      const outline = o.outline?.length ? o.outline.map((pt) => place(pt, o)) : undefined;
+      if (outline) for (const pt of outline) (grow(pt, 0), growTo(sbox, pt, 0));
+      sections.push({
+        label: o.label ?? '',
+        object,
+        ...where,
+        category: o.category,
+        ...(outline && { outline }),
+        bounds: rectOf(sbox),
+        seatIds,
       });
     } else if (o.type === 'table') {
       const round = (o.shape ?? 'round') === 'round';
@@ -473,7 +522,20 @@ export function expandChart(chart: Chart): ExpandedChart {
         }
         const p = place(local, o);
         const label = seatLabels[i]!;
-        seats.push({ id: `${o.label}-${label}`, label, table: o.label, kind: 'seat', x: p.x, y: p.y, rotation: rotation + num(o.rotation), category: o.category, ...where, ref: { object, row: 0, position: i + 1 } });
+        const seat: Seat = {
+          id: `${o.label}-${label}`,
+          label,
+          table: o.label,
+          kind: 'seat',
+          x: p.x,
+          y: p.y,
+          rotation: rotation + num(o.rotation),
+          category: o.category,
+          ...where,
+          ref: { object, row: 0, position: i + 1 },
+        };
+        if (o.bookAsWhole) seat.bookAsWhole = true;
+        seats.push(seat);
         grow(p, seatR);
       }
       growBox(o, w, h);
@@ -483,6 +545,19 @@ export function expandChart(chart: Chart): ExpandedChart {
       const p = place({ x: 0, y: 0 }, o);
       seats.push({ id: o.id ?? o.label, label: o.label, kind: 'booth', x: p.x, y: p.y, rotation: num(o.rotation), width, height, category: o.category, ...where, ref: { object, row: 0, position: 1 } });
       growBox(o, width, height);
+    } else if (o.type === 'area') {
+      const abox = makeBox();
+      if (o.points?.length) {
+        for (const pt of o.points) {
+          const tp = place(pt, o);
+          grow(tp, 0);
+          growTo(abox, tp, 0);
+        }
+      } else {
+        growBox(o, o.width ?? 0, o.height ?? 0);
+        growBox(o, o.width ?? 0, o.height ?? 0, abox);
+      }
+      areas.push({ label: o.label, object, ...where, category: o.category, capacity: num(o.capacity), bounds: rectOf(abox) });
     } else if (o.type === 'text') {
       const size = num(o.size ?? 14);
       growBox(o, String(o.text).length * size * 0.6, size * 1.2); // ponytail: no font metrics in Node; rough width
@@ -495,12 +570,13 @@ export function expandChart(chart: Chart): ExpandedChart {
     }
   });
 
-  if (box.x0 === Infinity) Object.assign(box, { x0: 0, y0: 0, x1: 0, y1: 0 });
   out = {
     seats,
     byId: new Map(seats.map((s) => [s.id, s])),
     rows,
-    bounds: { x: box.x0 - PAD, y: box.y0 - PAD, width: box.x1 - box.x0 + 2 * PAD, height: box.y1 - box.y0 + 2 * PAD },
+    sections,
+    areas,
+    bounds: rectOf(box, PAD),
   };
   cache.set(chart, out);
   return out;

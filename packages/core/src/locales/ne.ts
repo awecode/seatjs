@@ -51,4 +51,13 @@ export const ne: SeatStrings = {
   subtotal: 'उपजम्मा',
   total: 'जम्मा',
   emptyCart: 'कुनै सिट छानिएको छैन',
+  availableCount: (n) => `${digits(n)} खाली`,
+  soldOut: 'सबै बुक भयो',
+  overview: 'समग्र दृश्य',
+  areaSelected: (label, qty) => `${label}: ${digits(qty)} छानियो`,
+  lasso: 'लासो छनोट',
+  selectSection: 'खण्ड छान्नुहोस्',
+  clearSelection: 'खाली गर्नुहोस्',
+  floorsLabel: 'तलाहरू',
+  minimapLabel: 'नक्सा सिंहावलोकन',
 };
