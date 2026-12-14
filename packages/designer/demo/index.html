@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>seatjs designer</title>
+    <style>
+      html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+      body { display: grid; grid-template-rows: auto 1fr; }
+      header { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid #ddd; }
+      header strong { margin-right: auto; }
+      #designer { min-height: 0; }
+      dialog { width: min(720px, 90vw); }
+      dialog textarea { width: 100%; height: 60vh; font: 12px ui-monospace, monospace; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>@seatjs/designer demo</strong>
+      <select id="scheme" aria-label="Colour scheme">
+        <option value="auto">Auto</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+      <button id="json">Chart JSON</button>
+    </header>
+    <div id="designer"></div>
+    <dialog id="dlg">
+      <form method="dialog">
+        <textarea id="out" aria-label="Chart JSON"></textarea>
+        <button value="apply" id="apply">Apply</button>
+        <button value="close">Close</button>
+      </form>
+    </dialog>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

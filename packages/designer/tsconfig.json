@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
+    // Typecheck against core's source so it works before core is built.
+    "paths": { "@seatjs/core": ["../core/src/index.ts"] }
+  },
+  "include": ["src", "demo"]
+}
