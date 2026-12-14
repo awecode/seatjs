@@ -119,18 +119,23 @@ export function mount(map: SeatMap, options: CartOptions = {}): () => void {
   const render = (announce = false) => {
     const st = map.strings;
     const seats = map.selected.map((id) => map.expanded.byId.get(id)!).filter(Boolean);
-    const total = seats.reduce((sum, s) => sum + map.seatPrice(s.id), 0);
+    const areaEntries = Object.entries(map.selectedAreas).filter(([, qty]) => qty > 0);
+    const totalCount = seats.length + areaEntries.reduce((n, [, qty]) => n + qty, 0);
+    const total =
+      seats.reduce((sum, s) => sum + map.seatPrice(s.id), 0) +
+      areaEntries.reduce((sum, [label, qty]) => sum + map.seatPrice(label) * qty, 0);
     const totalFmt = map.formatPrice(total);
-    const summary = `${st.seatsCount(seats.length)} · ${totalFmt}`;
-    const blocked = seats.length === 0 || issues.some((i) => i.level === 'error');
+    const summary = `${st.seatsCount(totalCount)} · ${totalFmt}`;
+    const blocked = totalCount === 0 || issues.some((i) => i.level === 'error');
 
-    root.hidden = mode === 'bottom' && seats.length === 0;
+    root.hidden = mode === 'bottom' && totalCount === 0;
     barSubmit.disabled = sideSubmit.disabled = blocked;
 
-    toggle.innerHTML = `<b>${esc(summary)}</b><span class="seatjs-cart-seats">${esc(seats.map((s) => map.seatName(s)).join(', '))}</span>`;
+    const names = [...seats.map((s) => map.seatName(s)), ...areaEntries.map(([label, qty]) => `${label} × ${qty}`)];
+    toggle.innerHTML = `<b>${esc(summary)}</b><span class="seatjs-cart-seats">${esc(names.join(', '))}</span>`;
 
     body.replaceChildren();
-    if (!seats.length) {
+    if (!totalCount) {
       const empty = doc.createElement('div');
       empty.className = 'seatjs-cart-empty';
       empty.textContent = st.emptyCart;
@@ -155,6 +160,19 @@ export function mount(map: SeatMap, options: CartOptions = {}): () => void {
         chip.append(rm);
         chips.append(chip);
       }
+      for (const [label, qty] of areaEntries) {
+        const chip = doc.createElement('span');
+        chip.className = 'seatjs-cart-chip';
+        chip.innerHTML = `<span>${esc(`${label} × ${qty}`)}</span>`;
+        const rm = doc.createElement('button');
+        rm.type = 'button';
+        rm.className = 'seatjs-cart-rm';
+        rm.setAttribute('aria-label', st.removeSeat(label));
+        rm.textContent = '×';
+        rm.addEventListener('click', () => map.selectArea(label, 0));
+        chip.append(rm);
+        chips.append(chip);
+      }
 
       const byCat = new Map<string, { label: string; count: number; sum: number }>();
       for (const s of seats) {
@@ -162,6 +180,14 @@ export function mount(map: SeatMap, options: CartOptions = {}): () => void {
         const entry = byCat.get(key) ?? { label: (key && map.categoryLabel(key)) || st.subtotal, count: 0, sum: 0 };
         entry.count++;
         entry.sum += map.seatPrice(s.id);
+        byCat.set(key, entry);
+      }
+      for (const [label, qty] of areaEntries) {
+        const area = map.expanded.areas.find((a) => a.label === label);
+        const key = area?.category ?? `area:${label}`;
+        const entry = byCat.get(key) ?? { label: (area?.category && map.categoryLabel(area.category)) || label, count: 0, sum: 0 };
+        entry.count += qty;
+        entry.sum += map.seatPrice(label) * qty;
         byCat.set(key, entry);
       }
       const subs = doc.createElement('div');
@@ -186,7 +212,7 @@ export function mount(map: SeatMap, options: CartOptions = {}): () => void {
     if (mode === 'side') body.append(iss, sideSubmit);
     else root.insertBefore(iss, bar);
 
-    if (announce) live.textContent = seats.length ? summary : st.emptyCart;
+    if (announce) live.textContent = totalCount ? summary : st.emptyCart;
   };
 
   const offChange = map.on('change', () => render(true));

@@ -66,7 +66,7 @@
         "dist/index.js",
         "dist/chart-*.js"
       ],
-      "limit": "19.5 kB",
+      "limit": "24 kB",
       "gzip": true
     },
     {
@@ -94,6 +94,24 @@
       "gzip": true
     },
     {
+      "name": "minimap chunk (lazy, gzip)",
+      "path": "dist/minimap-*.js",
+      "limit": "2.5 kB",
+      "gzip": true
+    },
+    {
+      "name": "floors chunk (lazy, gzip)",
+      "path": "dist/floors-*.js",
+      "limit": "1.5 kB",
+      "gzip": true
+    },
+    {
+      "name": "admin chunk (lazy, gzip)",
+      "path": "dist/admin-*.js",
+      "limit": "2.5 kB",
+      "gzip": true
+    },
+    {
       "name": "ne locale (opt-in, gzip)",
       "path": "dist/locales/ne.js",
       "limit": "1.4 kB",
@@ -108,7 +126,7 @@
     {
       "name": "UMD (all chunks, rules and ne inlined, gzip)",
       "path": "dist/index.umd.cjs",
-      "limit": "27 kB",
+      "limit": "35 kB",
       "gzip": true
     }
   ]

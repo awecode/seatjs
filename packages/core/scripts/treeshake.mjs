@@ -11,8 +11,8 @@ const cases = [
   // loads for `rules` / `bestAvailable` stay separate chunks.
   {
     code: `import { SeatMap } from '${root}dist/index.js'; console.log(SeatMap);`,
-    forbid: ['definitions', 'seatjs-controls{', 'seatjs-legend{', 'seatjs-popover{', 'seatjs-cart{', 'together:'],
-    chunks: 6,
+    forbid: ['definitions', 'seatjs-controls{', 'seatjs-legend{', 'seatjs-popover{', 'seatjs-cart{', 'seatjs-minimap{', 'seatjs-floors{', 'seatjs-admin{', 'together:'],
+    chunks: 9,
   },
 ];
 

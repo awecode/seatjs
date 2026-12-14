@@ -162,4 +162,157 @@ describe('lazy UI chunks', () => {
     expect(map.selected).toEqual(['N-A-1']);
     expect(map.root.querySelector('.seatjs-cart-total')!.textContent).toContain('Rs 1,500');
   });
+
+  it('minimap stays hidden at scale 1, shows when zoomed, pans on pointerdown/move, and cleans up', async () => {
+    const wSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    const hSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    try {
+      const { map } = await make({ minimap: true });
+      const box = map.root.querySelector<HTMLElement>('.seatjs-minimap')!;
+      expect(box).not.toBeNull();
+      expect(box.hidden).toBe(true);
+      expect(box.querySelectorAll('.seatjs-minimap-sec').length).toBeGreaterThan(0);
+
+      map.zoomIn();
+      await vi.waitFor(() => expect(box.hidden).toBe(false));
+      expect(box.querySelector('.seatjs-minimap-vp')!.getAttribute('width')).not.toBeNull();
+
+      const panSpy = vi.spyOn(map, 'panTo');
+      box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 50, pointerId: 1 }));
+      box.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 80, clientY: 60, pointerId: 1 }));
+      box.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 80, clientY: 60, pointerId: 1 }));
+      expect(panSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      wSpy.mockRestore();
+      hSpy.mockRestore();
+    }
+  });
+
+  it('floors switcher auto-mounts for multi-floor charts, switches floors, and respects floors: false', async () => {
+    const multiChart: Chart = {
+      floors: [
+        { key: 'g', label: 'Ground' },
+        { key: 'b', label: 'Balcony' },
+      ],
+      objects: [
+        { type: 'section', label: 'Main', floor: 'g', rows: [{ count: 2 }] },
+        { type: 'section', label: 'Upper', floor: 'b', rows: [{ count: 2 }] },
+      ],
+    };
+    const { map } = await make({ chart: multiChart });
+    const tabs = map.root.querySelectorAll<HTMLButtonElement>('.seatjs-floors [role="tab"]');
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(tabs[1]!.getAttribute('aria-selected')).toBe('false');
+
+    tabs[1]!.click();
+    expect(map.activeFloor).toBe('b');
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('false');
+    expect(tabs[1]!.getAttribute('aria-selected')).toBe('true');
+
+    map.setFloor('g');
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
+
+    const { map: disabled } = await make({ chart: multiChart, floors: false });
+    expect(disabled.root.querySelector('.seatjs-floors')).toBeNull();
+  });
+
+  it('admin toolbar supports lasso drag, section dropdown, row label click, and clear', async () => {
+    const { map } = await make({ mode: 'admin' });
+    const bar = map.root.querySelector<HTMLElement>('.seatjs-admin')!;
+    expect(bar).not.toBeNull();
+
+    // Section dropdown selects all seats in N and resets
+    const sel = bar.querySelector<HTMLSelectElement>('.seatjs-admin-sec')!;
+    sel.value = 'N';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(map.selected).toHaveLength(8);
+    expect(sel.value).toBe('');
+
+    // Clear button clears selection
+    bar.querySelector<HTMLButtonElement>('.seatjs-admin-clear')!.click();
+    expect(map.selected).toEqual([]);
+
+    // Clicking a row label toggles that row
+    const rowA = map.root.querySelector<SVGTextElement>('.seatjs-row[data-row="A"]')!;
+    rowA.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(map.selected).toEqual(['N-A-1', 'N-A-2', 'N-A-3', 'N-A-4']);
+
+    // Clear then lasso-select row B seats via pointer drag
+    map.clear();
+    const lassoBtn = bar.querySelector<HTMLButtonElement>('.seatjs-admin-lasso')!;
+    lassoBtn.click();
+    expect(lassoBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(map.root.hasAttribute('data-lasso')).toBe(true);
+
+    const b1 = map.expanded.byId.get('N-B-1')!;
+    const b4 = map.expanded.byId.get('N-B-4')!;
+    vi.spyOn(map, 'screenToChart').mockImplementation((cx, cy) => ({ x: cx, y: cy }));
+    const vp = map.root.querySelector<HTMLElement>('.seatjs-viewport')!;
+    vp.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: b1.x - 5, clientY: b1.y - 5 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: b4.x + 5, clientY: b4.y + 5 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: b4.x + 5, clientY: b4.y + 5 }));
+    expect(map.selected).toEqual(['N-B-1', 'N-B-2', 'N-B-3', 'N-B-4']);
+
+    // Alt + lasso removes seats in rect
+    vp.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, altKey: true, clientX: b1.x - 5, clientY: b1.y - 5 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, altKey: true, clientX: b1.x + 5, clientY: b1.y + 5 }));
+    expect(map.selected).toEqual(['N-B-2', 'N-B-3', 'N-B-4']);
+  });
+
+  it('supports GA areas in popover stepper and cart summary + submit payload', async () => {
+    const gaChart: Chart = {
+      categories: [
+        { key: 'gold', label: 'Gold' },
+        { key: 'ga', label: 'General Admission' },
+      ],
+      objects: [
+        { type: 'section', label: 'N', rows: [{ count: 2, category: 'gold' }] },
+        { type: 'area', label: 'Lawn', x: 0, y: 120, width: 160, height: 60, capacity: 10, category: 'ga' },
+      ],
+    };
+    const { map } = await make({
+      chart: gaChart,
+      pricing: { gold: { price: 1000 }, ga: { price: 500 } },
+      status: { Lawn: 4 },
+      popover: true,
+      cart: { position: 'side' },
+    });
+
+    // Clicking [data-area] opens popover with capacity, price, and stepper
+    const areaEl = map.root.querySelector<SVGGElement>('[data-area="Lawn"]')!;
+    areaEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const pop = map.root.querySelector<HTMLElement>('.seatjs-popover[role="dialog"]')!;
+    expect(pop).not.toBeNull();
+    expect(pop.textContent).toContain('Lawn');
+    expect(pop.textContent).toContain('4 available');
+    expect(pop.textContent).toContain('Rs 500');
+
+    const [minus, plus] = pop.querySelectorAll<HTMLButtonElement>('.seatjs-pop-step');
+    expect(minus!.disabled).toBe(true);
+    plus!.click();
+    plus!.click();
+    expect(map.selectedAreas).toEqual({ Lawn: 2 });
+    expect(pop.querySelector('.seatjs-pop-qty')!.textContent).toBe('2');
+
+    // Cart shows GA chip, subtotals, total, and submit includes areas + GA total
+    map.select('N-A-1');
+    expect(map.root.querySelector('.seatjs-cart-chips')!.textContent).toContain('Lawn × 2');
+    expect(map.root.querySelector('.seatjs-cart-total')!.textContent).toContain('Rs 2,000');
+
+    const submit = vi.fn();
+    map.on('submit', submit);
+    map.root.querySelector<HTMLButtonElement>('.seatjs-cart-submit')!.click();
+    expect(submit).toHaveBeenCalledWith({
+      selected: [expect.objectContaining({ id: 'N-A-1' })],
+      areas: { Lawn: 2 },
+      ticketTypes: {},
+      total: 2000,
+    });
+
+    // Removing GA chip clears the area selection
+    map.root.querySelector<HTMLButtonElement>('.seatjs-cart button[aria-label="Remove Lawn"]')!.click();
+    expect(map.selectedAreas).toEqual({});
+    expect(map.root.querySelector('.seatjs-cart-total')!.textContent).toContain('Rs 1,000');
+  });
 });
