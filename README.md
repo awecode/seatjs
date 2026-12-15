@@ -44,4 +44,4 @@ Already have a grid plan (`rows`, `columns`, spacers, `seats[{ index, label }]`)
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE). Commercial licenses: [seatjs.com](https://seatjs.com).
+[PolyForm Noncommercial 1.0.0](LICENSE). Commercial use: $10 one-time (covers Core, Designer, and CLI) at [seatjs.com/license](https://seatjs.com/license).

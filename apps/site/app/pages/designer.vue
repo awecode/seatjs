@@ -1,11 +1,44 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Chart, Price, SeatMap } from '@seatjs/core'
 import type { Designer } from '@seatjs/designer'
 
+const designerTitle = 'Venue Designer · seatjs'
+const designerDescription = 'Draw curved rows, sections, tables, standing areas and stages, and export compact seatjs JSON.'
+
 useSeoMeta({
-  title: 'Venue Designer — seatjs',
-  description: 'Draw curved rows, sections, tables, standing areas and stages, and export compact seatjs JSON.',
+  title: designerTitle,
+  description: designerDescription,
+  ogTitle: designerTitle,
+  ogDescription: designerDescription,
+  twitterTitle: designerTitle,
+  twitterDescription: designerDescription,
+})
+
+useHead({
+  script: [{
+    type: 'application/ld+json',
+    innerHTML: JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: 'seatjs Venue Designer',
+      description: designerDescription,
+      url: 'https://seatjs.com/designer',
+      applicationCategory: 'DesignApplication',
+      operatingSystem: 'Any',
+      browserRequirements: 'Requires JavaScript',
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+      publisher: {
+        '@type': 'Organization',
+        name: 'Awecode',
+        url: 'https://awecode.com',
+      },
+    }),
+  }],
 })
 
 const host = ref<HTMLElement | null>(null)
@@ -18,6 +51,11 @@ const previewPicked = ref<string[]>([])
 
 let designer: Designer | undefined
 let previewMap: SeatMap | undefined
+
+// Follow the header's colour-mode toggle (set in app.vue).
+const theme = useState<'system' | 'light' | 'dark'>('theme', () => 'system')
+const scheme = () => (theme.value === 'system' ? 'auto' : theme.value)
+watch(theme, () => designer?.setColorScheme(scheme()))
 
 const starter: Chart = {
   version: 1,
@@ -103,7 +141,12 @@ async function togglePreview() {
 onMounted(async () => {
   if (!host.value) return
   const { Designer } = await import('@seatjs/designer')
-  designer = new Designer(host.value, { chart: starter })
+  // Start empty so the template picker is the first thing a newcomer sees; the finished
+  // sample theatre stays reachable as one of its tiles.
+  designer = new Designer(host.value, {
+    colorScheme: scheme(),
+    samples: [{ label: 'Sample theatre', hint: 'A finished example to explore', chart: starter }],
+  })
 })
 
 onBeforeUnmount(() => {

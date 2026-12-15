@@ -34,3 +34,7 @@ map.zoomTo('North')                      // a seat ID, section or table
 | `@seatjs/core/options.schema.json` | JSON Schema for `SeatMap` options |
 
 To theme the map, set `--seatjs-*` CSS variables (`--seatjs-bg`, `--seatjs-seat`, `--seatjs-taken`, `--seatjs-focus`, `--seatjs-dim`, `--seatjs-max-height`, and others), target the `data-status` / `data-category` / `data-accessible` hooks on `.seatjs-seat`, or pass `colorScheme: 'light' | 'dark'`.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/). Commercial use: $10 one-time (covers Core, Designer, and CLI) at [seatjs.com/license](https://seatjs.com/license).

@@ -35,7 +35,7 @@ export default defineNuxtConfig({
     notes: [
       'Every docs URL has a raw Markdown twin: append .md (e.g. https://seatjs.com/docs/getting-started.md).',
       'JSON Schemas: @seatjs/core/chart.schema.json and @seatjs/core/options.schema.json.',
-      'Free for noncommercial use (PolyForm Noncommercial 1.0.0). Commercial use: one-time licence per site or product, $10 core, $10 designer, $20 both.',
+      'Free for noncommercial use (PolyForm Noncommercial 1.0.0). Commercial use: one-time $10 licence per site or product covering @seatjs/core, @seatjs/designer and @seatjs/cli.',
     ],
     sections: [
       { title: 'Docs', contentCollection: 'docs' },
@@ -49,12 +49,22 @@ export default defineNuxtConfig({
     contentRawMarkdown: false,
   },
 
+  runtimeConfig: {
+    paymentServiceUrl: 'https://pay.awecode.com',
+    paymentServiceApiKey: '',
+    paymentServiceWebhookSecret: '',
+    sesRegion: 'us-east-1',
+    sesAccessKeyId: '',
+    sesSecretAccessKey: '',
+    sesFromEmail: 'reach@awecode.com',
+  },
+
   routeRules: {
     '/docs': { redirect: '/docs/getting-started' },
   },
 
   nitro: {
     preset: 'cloudflare_module',
-    prerender: { crawlLinks: true, routes: ['/', '/designer', '/llms.txt', '/llms-full.txt', ...mdTwins] },
+    prerender: { crawlLinks: true, routes: ['/', '/designer', '/sitemap.xml', '/llms.txt', '/llms-full.txt', ...mdTwins] },
   },
 })

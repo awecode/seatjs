@@ -90,7 +90,8 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .hero-map-host {
-  min-height: 320px;
+  min-height: 380px;
+  --seatjs-max-width: 100%;
 }
 .hero-map-caption {
   margin: 0;

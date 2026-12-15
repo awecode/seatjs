@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <defs>
+    <radialGradient id="glow-teal" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(930 330) rotate(135) scale(460 360)">
+      <stop offset="0" stop-color="#14b8a6" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#0284c7" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#0b1220" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-left" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(180 120) rotate(35) scale(420 280)">
+      <stop offset="0" stop-color="#2dd4bf" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#0b1220" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="stage-grad" x1="705" y1="110" x2="1075" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2dd4bf" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#38bdf8" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#2dd4bf" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="pill-border" x1="76" y1="470" x2="540" y2="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2dd4bf" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="630" fill="#0b1220"/>
+  <rect width="1200" height="630" fill="url(#glow-teal)"/>
+  <rect width="1200" height="630" fill="url(#glow-left)"/>
+
+  <!-- Subtle outer frame -->
+  <rect x="24" y="24" width="1152" height="582" rx="22" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Right-side Venue Seat Map Illustration -->
+  <g transform="translate(0 8)">
+    <!-- Curved stage -->
+    <path d="M 730 116 Q 890 156 1050 116" stroke="url(#stage-grad)" stroke-width="14" stroke-linecap="round"/>
+    <text x="890" y="102" text-anchor="middle" fill="#64748b" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" letter-spacing="4">STAGE</text>
+
+    <!-- Row 1 (VIP - bright sky blue) -->
+    <g fill="#38bdf8">
+      <circle cx="752" cy="182" r="9"/>
+      <circle cx="784" cy="193" r="9"/>
+      <circle cx="818" cy="200" r="9"/>
+      <circle cx="853" cy="204" r="9"/>
+      <circle cx="890" cy="206" r="9" fill="#fbbf24"/>
+      <circle cx="927" cy="204" r="9" fill="#fbbf24"/>
+      <circle cx="962" cy="200" r="9"/>
+      <circle cx="996" cy="193" r="9"/>
+      <circle cx="1028" cy="182" r="9"/>
+    </g>
+
+    <!-- Row 2 (VIP - sky blue + taken + selected) -->
+    <g fill="#38bdf8">
+      <circle cx="732" cy="222" r="9"/>
+      <circle cx="764" cy="234" r="9" fill="#334155"/>
+      <circle cx="798" cy="242" r="9"/>
+      <circle cx="833" cy="248" r="9"/>
+      <circle cx="870" cy="251" r="9"/>
+      <circle cx="910" cy="251" r="9"/>
+      <circle cx="947" cy="248" r="9" fill="#334155"/>
+      <circle cx="982" cy="242" r="9"/>
+      <circle cx="1016" cy="234" r="9"/>
+      <circle cx="1048" cy="222" r="9"/>
+    </g>
+
+    <!-- Row 3 (Teal - main stalls with center aisle) -->
+    <g fill="#2dd4bf">
+      <circle cx="708" cy="268" r="9"/>
+      <circle cx="740" cy="281" r="9"/>
+      <circle cx="774" cy="291" r="9"/>
+      <circle cx="809" cy="297" r="9" fill="#334155"/>
+      <circle cx="845" cy="301" r="9"/>
+      <circle cx="935" cy="301" r="9"/>
+      <circle cx="971" cy="297" r="9"/>
+      <circle cx="1006" cy="291" r="9"/>
+      <circle cx="1040" cy="281" r="9" fill="#334155"/>
+      <circle cx="1072" cy="268" r="9"/>
+    </g>
+
+    <!-- Row 4 (Teal) -->
+    <g fill="#2dd4bf">
+      <circle cx="690" cy="316" r="9" fill="#334155"/>
+      <circle cx="722" cy="330" r="9"/>
+      <circle cx="756" cy="340" r="9"/>
+      <circle cx="791" cy="348" r="9"/>
+      <circle cx="827" cy="353" r="9" fill="#fbbf24"/>
+      <circle cx="863" cy="356" r="9"/>
+      <circle cx="917" cy="356" r="9"/>
+      <circle cx="953" cy="353" r="9"/>
+      <circle cx="989" cy="348" r="9" fill="#334155"/>
+      <circle cx="1024" cy="340" r="9"/>
+      <circle cx="1058" cy="330" r="9"/>
+      <circle cx="1090" cy="316" r="9"/>
+    </g>
+
+    <!-- Row 5 (Teal-600) -->
+    <g fill="#14b8a6">
+      <circle cx="674" cy="366" r="9"/>
+      <circle cx="706" cy="381" r="9"/>
+      <circle cx="740" cy="392" r="9" fill="#334155"/>
+      <circle cx="775" cy="401" r="9"/>
+      <circle cx="811" cy="407" r="9"/>
+      <circle cx="847" cy="411" r="9"/>
+      <circle cx="933" cy="411" r="9"/>
+      <circle cx="969" cy="407" r="9"/>
+      <circle cx="1005" cy="401" r="9"/>
+      <circle cx="1040" cy="392" r="9"/>
+      <circle cx="1074" cy="381" r="9" fill="#334155"/>
+      <circle cx="1106" cy="366" r="9"/>
+    </g>
+
+    <!-- Row 6 (Balcony - deeper teal/blue) -->
+    <g fill="#0d9488">
+      <circle cx="662" cy="422" r="9"/>
+      <circle cx="694" cy="437" r="9"/>
+      <circle cx="728" cy="449" r="9"/>
+      <circle cx="763" cy="458" r="9"/>
+      <circle cx="799" cy="465" r="9" fill="#334155"/>
+      <circle cx="835" cy="469" r="9"/>
+      <circle cx="872" cy="471" r="9"/>
+      <circle cx="908" cy="471" r="9"/>
+      <circle cx="945" cy="469" r="9"/>
+      <circle cx="981" cy="465" r="9"/>
+      <circle cx="1017" cy="458" r="9" fill="#334155"/>
+      <circle cx="1052" cy="449" r="9"/>
+      <circle cx="1086" cy="437" r="9"/>
+      <circle cx="1118" cy="422" r="9"/>
+    </g>
+
+    <!-- Mini legend -->
+    <g transform="translate(768 518)" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="500" fill="#94a3b8">
+      <circle cx="0" cy="-5" r="5.5" fill="#2dd4bf"/>
+      <text x="14" y="0">Available</text>
+      <circle cx="108" cy="-5" r="5.5" fill="#fbbf24"/>
+      <text x="122" y="0">Selected</text>
+      <circle cx="212" cy="-5" r="5.5" fill="#334155"/>
+      <text x="226" y="0">Booked</text>
+    </g>
+  </g>
+
+  <!-- Left-side Brand & Copy -->
+  <g transform="translate(76 112)">
+    <!-- Brand mark matching favicon.svg -->
+    <rect x="0" y="0" width="56" height="56" rx="13" fill="#0f766e"/>
+    <g fill="#ffffff">
+      <rect x="10.5" y="15.75" width="8.75" height="8.75" rx="2.6"/>
+      <rect x="23.625" y="15.75" width="8.75" height="8.75" rx="2.6"/>
+      <rect x="36.75" y="15.75" width="8.75" height="8.75" rx="2.6"/>
+      <rect x="10.5" y="31.5" width="8.75" height="8.75" rx="2.6"/>
+      <rect x="23.625" y="31.5" width="8.75" height="8.75" rx="2.6" fill="#fbbf24"/>
+      <rect x="36.75" y="31.5" width="8.75" height="8.75" rx="2.6"/>
+    </g>
+
+    <!-- Title -->
+    <text x="0" y="168" fill="#f8fafc" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="88" font-weight="800" letter-spacing="-2.5">seatjs</text>
+
+    <!-- Subtitle -->
+    <text x="0" y="232" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" font-weight="500">JavaScript seat map library</text>
+    <text x="0" y="272" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" font-weight="500">&amp; venue designer</text>
+
+    <!-- Subtle Pill -->
+    <g transform="translate(0 326)">
+      <rect x="0" y="0" width="494" height="52" rx="26" fill="#111c33" stroke="url(#pill-border)" stroke-width="1.5"/>
+      <text x="247" y="33" text-anchor="middle" fill="#e2e8f0" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="600">Zero backend · ~100k seats · $10 one-time</text>
+    </g>
+
+    <!-- Domain -->
+    <text x="2" y="438" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="500">seatjs.com</text>
+  </g>
+</svg>

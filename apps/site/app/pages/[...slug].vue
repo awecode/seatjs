@@ -12,8 +12,61 @@ const { data: nav } = await useAsyncData('nav', async () => ({
   integrations: await queryCollection('integrations').select('title', 'path').order('stem', 'ASC').all(),
 }))
 
-useSeoMeta({ title: `${page.value.title} · seatjs`, description: page.value.description })
-useHead({ link: [{ rel: 'alternate', type: 'text/markdown', href: `${path}.md` }] })
+const pageTitle = `${page.value.title} · seatjs`
+const pageUrl = `https://seatjs.com${path}`
+const sectionName = collection === 'integrations' ? 'Integrations' : 'Documentation'
+const sectionUrl = collection === 'integrations' ? 'https://seatjs.com/integrations' : 'https://seatjs.com/docs/getting-started'
+
+useSeoMeta({
+  title: pageTitle,
+  description: page.value.description,
+  ogTitle: pageTitle,
+  ogDescription: page.value.description,
+  twitterTitle: pageTitle,
+  twitterDescription: page.value.description,
+})
+
+const breadcrumbItems = [
+  { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://seatjs.com/' },
+  ...(path === '/integrations'
+    ? [{ '@type': 'ListItem', position: 2, name: page.value.title, item: pageUrl }]
+    : [
+        { '@type': 'ListItem', position: 2, name: sectionName, item: sectionUrl },
+        { '@type': 'ListItem', position: 3, name: page.value.title, item: pageUrl },
+      ]),
+]
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'TechArticle',
+      headline: page.value.title,
+      description: page.value.description,
+      url: pageUrl,
+      inLanguage: 'en',
+      author: {
+        '@type': 'Organization',
+        name: 'Awecode',
+        url: 'https://awecode.com',
+      },
+      publisher: {
+        '@type': 'Organization',
+        name: 'seatjs',
+        url: 'https://seatjs.com',
+      },
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: breadcrumbItems,
+    },
+  ],
+}
+
+useHead({
+  link: [{ rel: 'alternate', type: 'text/markdown', href: `${path}.md` }],
+  script: [{ type: 'application/ld+json', innerHTML: JSON.stringify(jsonLd) }],
+})
 </script>
 
 <template>
