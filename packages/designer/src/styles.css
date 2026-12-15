@@ -207,6 +207,8 @@
 .sjd-template svg { width: 100%; height: 72px; margin-bottom: 6px; pointer-events: none; }
 .sjd-template span { color: var(--sjd-muted); font-size: 11px; }
 .sjd-template .sjd-blank { fill: none; stroke: var(--sjd-muted); stroke-width: 1.2; stroke-linecap: round; }
+.sjd-empty-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.sjd-empty-head h2 { margin: 0; }
 
 .sjd-seat { fill: var(--sjd-seat); }
 .sjd-seat-hidden { fill: transparent; stroke: var(--sjd-seat); stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
@@ -269,3 +271,15 @@
 
 .sjd-seat-ids { margin: -2px 0 8px; font-size: 11px; color: var(--sjd-muted); overflow-wrap: anywhere; }
 .sjd-seat-ids code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--sjd-text); }
+.sjd-seat-help { margin: -4px 0 10px; font-size: 11px; color: var(--sjd-muted); line-height: 1.4; }
+
+.sjd-coach { list-style: none; counter-reset: step; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.sjd-coach li { display: flex; align-items: center; gap: 8px; }
+.sjd-coach li::before {
+  counter-increment: step; content: counter(step);
+  flex: none; width: 18px; height: 18px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  display: grid; place-items: center; background: var(--sjd-accent); color: #fff;
+}
+.sjd-coach li > span { flex: 1; font-size: 12px; }
+.sjd-coach li > small { flex: 1; font-size: 11px; color: var(--sjd-muted); line-height: 1.35; }
+.sjd-coach .sjd-btn { height: 26px; font-size: 12px; }

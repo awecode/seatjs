@@ -6,9 +6,18 @@ import { strings as en, type Strings } from './strings';
 
 export type { Strings } from './strings';
 
+/** A ready-made chart offered as a tile in the start-from picker. */
+export interface Sample {
+  label: string;
+  hint?: string;
+  chart: Chart;
+}
+
 export interface DesignerOptions {
-  /** Chart to edit. Defaults to an empty chart. */
+  /** Chart to edit. Defaults to an empty chart, which opens the start-from picker. */
   chart?: Chart;
+  /** Extra charts offered as tiles in the start-from picker (e.g. a finished example to explore). */
+  samples?: Sample[];
   /** Called with the new chart after every finished edit, undo and redo. */
   onChange?: (chart: Chart, meta: { removedIds: string[] }) => void;
   /** Any subset of the UI text. */
@@ -51,6 +60,12 @@ export class Designer {
     this.#render();
   }
 
+  /** Switch the colour scheme; the chart, selection and undo history are kept. */
+  setColorScheme(scheme: 'light' | 'dark' | 'auto'): void {
+    this.#opts = { ...this.#opts, colorScheme: scheme };
+    this.#render();
+  }
+
   destroy(): void {
     render(null, this.#el);
   }
@@ -60,6 +75,7 @@ export class Designer {
       h(App, {
         hist: this.#hist,
         version: this.#version,
+        samples: this.#opts.samples ?? [],
         colorScheme: this.#opts.colorScheme ?? 'auto',
         strings: { ...en, ...this.#opts.strings },
         onChange: (chart: Chart) => {

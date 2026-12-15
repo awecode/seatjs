@@ -15,12 +15,14 @@ import {
   moveObjects,
   objectBounds,
   paintSeats,
+  place,
   replaceCategory,
   resizeRow,
   rowFromDrag,
   sectionFromPolygon,
   template,
 } from './edit';
+import { unplace } from './canvas';
 import { strings } from './strings';
 import { createHistory } from './history';
 import { Designer } from './index';
@@ -172,6 +174,61 @@ describe('Designer', () => {
     d.destroy();
   });
 
+  it('drags a selected object through a pointermove sequence and rotates its handle by 15° steps', async () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const d = new Designer(el, { chart });
+    const svg = el.querySelector('.sjd-canvas svg') as SVGSVGElement;
+    svg.setPointerCapture = () => {};
+    svg.focus = () => {};
+    const flush = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const fire = (node: EventTarget, type: string, extra?: object) => {
+      node.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), extra));
+    };
+    // The view is the untouched default (happy-dom never sizes the SVG, so no fit runs): x -400, y -300, k 1.
+    // So a chart point is (clientX - 400, clientY - 300); dragging by N client px moves the object by N units.
+
+    await flush();
+    // Turn off grid snapping so the drag/rotate geometry is exact (no grid or smart-guide rounding).
+    (el.querySelector(`[aria-label="${strings.snap}"]`) as HTMLButtonElement).click();
+    await flush();
+
+    // Select table T1 (object 2, at 300,0), then drag its rotate handle from 0° to 90° with Shift held (→ 15° steps).
+    // A flush between each event lets Preact commit the new drag state the next handler reads.
+    fire(el.querySelector('[data-i="2"] .sjd-seat')!, 'pointerdown', { button: 0, pointerId: 1, clientX: 50, clientY: 50 });
+    fire(svg, 'pointerup');
+    await flush();
+    const rot = el.querySelector('[data-h="rot"]')!;
+    fire(rot, 'pointerdown', { button: 0, pointerId: 1, clientX: 800, clientY: 300 }); // chart (400,0): angle 0 from T1
+    await flush();
+    fire(svg, 'pointermove', { clientX: 700, clientY: 400, shiftKey: true }); // chart (300,100): angle 90
+    await flush();
+    fire(svg, 'pointerup');
+    await flush();
+    expect(d.getChart().objects[2]!.rotation).toBe(90);
+
+    // Now drive a real move through a two-step pointermove sequence: +30x, then +30x/+60y.
+    fire(el.querySelector('[data-i="2"] .sjd-seat')!, 'pointerdown', { button: 0, pointerId: 1, clientX: 50, clientY: 50 });
+    await flush();
+    fire(svg, 'pointermove', { clientX: 80, clientY: 50 });
+    await flush();
+    fire(svg, 'pointermove', { clientX: 80, clientY: 110 });
+    await flush();
+    fire(svg, 'pointerup');
+    await flush();
+    const t1 = d.getChart().objects[2]!;
+    expect([t1.x, t1.y, t1.rotation]).toEqual([330, 60, 90]);
+
+    d.destroy();
+
+    // Pure round-trip: unplace is the inverse of place for any placed, rotated object.
+    const o = { type: 'text' as const, text: 'x', x: 40, y: -25, rotation: 37 };
+    const p = { x: 12.5, y: -8 };
+    const back = place(unplace(p, o), o);
+    expect(back.x).toBeCloseTo(p.x);
+    expect(back.y).toBeCloseTo(p.y);
+  });
+
   it('uploads and removes a background floor plan and resets the file input', async () => {
     const el = document.createElement('div');
     document.body.append(el);
@@ -220,6 +277,80 @@ describe('Designer', () => {
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;
     }
+  });
+
+  it('opens the start-from picker when empty, reopens it over objects, and runs the first-run coach', async () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const sample: Chart = { version: 1, objects: [{ type: 'table', label: 'S1', seats: 6 }] };
+    const d = new Designer(el, { samples: [{ label: 'Sample theatre', hint: 'Explore it', chart: sample }] });
+    const flush = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    await flush();
+
+    // Empty chart => picker is the first thing shown, with a tile per template + the sample + upload + blank.
+    const picker = () => el.querySelector('.sjd-empty');
+    expect(picker()).toBeTruthy();
+    const tiles = [...el.querySelectorAll('.sjd-template strong')].map((s) => s.textContent);
+    expect(tiles).toEqual([strings.theatre, strings.grid, strings.banquet, 'Sample theatre', strings.startUpload, strings.blank]);
+
+    // The empty-state coach is a numbered list, not the bare "nothing selected" line.
+    expect(el.querySelector('.sjd-coach')).toBeTruthy();
+    expect(el.textContent).not.toContain(strings.nothingSelected);
+
+    // Pick the Theatre template => chart gets objects and the picker closes.
+    const theatreTile = [...el.querySelectorAll('.sjd-template')].find((b) => b.querySelector('strong')?.textContent === strings.theatre) as HTMLButtonElement;
+    theatreTile.click();
+    await flush();
+    expect(d.getChart().objects.length).toBeGreaterThan(0);
+    expect(picker()).toBeNull();
+
+    // Coach step 1 activates the Section tool (coach still shows: nothing is selected).
+    const draw = [...el.querySelectorAll('.sjd-coach button')].find((b) => b.textContent === strings.coachStep1Do) as HTMLButtonElement;
+    draw.click();
+    await flush();
+    expect(el.querySelector('.sjd-canvas')?.getAttribute('data-tool')).toBe('section');
+
+    // The Templates toolbar button reopens the picker even though the chart has objects.
+    const templatesBtn = el.querySelector(`.sjd-toolbar button[aria-label="${strings.templates}"]`) as HTMLButtonElement;
+    templatesBtn.click();
+    await flush();
+    expect(picker()).toBeTruthy();
+
+    // Picking a template now confirms before replacing; decline keeps the chart.
+    const before = d.getChart();
+    const confirm = vi.fn(() => false);
+    const origConfirm = globalThis.confirm;
+    globalThis.confirm = confirm;
+    (el.querySelector('.sjd-template') as HTMLButtonElement).click();
+    await flush();
+    expect(confirm).toHaveBeenCalled();
+    expect(d.getChart()).toEqual(before);
+    globalThis.confirm = origConfirm;
+
+    // The picker's close button dismisses it without touching the chart.
+    const closeBtn = el.querySelector(`.sjd-empty-head button[aria-label="${strings.close}"]`) as HTMLButtonElement;
+    closeBtn.click();
+    await flush();
+    expect(picker()).toBeNull();
+    d.destroy();
+  });
+
+  it('opens the floor-plan file picker from the upload tile', async () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const d = new Designer(el, {});
+    const flush = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    await flush();
+
+    const bgInput = el.querySelector(`input[type="file"][aria-label="${strings.background}"]`) as HTMLInputElement;
+    const clicked = vi.fn();
+    bgInput.click = clicked;
+    const uploadTile = [...el.querySelectorAll('.sjd-template')].find((b) => b.querySelector('strong')?.textContent === strings.startUpload) as HTMLButtonElement;
+    uploadTile.click();
+    await flush();
+    expect(clicked).toHaveBeenCalled();
+    expect(el.querySelector('.sjd-empty')).toBeNull(); // the tile also dismisses the picker
+    d.destroy();
   });
 
   it('shows instant toolbar tooltips on hover/focus and seat ID preview for sections and tables', async () => {

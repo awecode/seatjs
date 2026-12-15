@@ -56,13 +56,13 @@
     {
       "name": "designer (ESM, every chunk, gzip, preact bundled, core external)",
       "path": "dist/*.js",
-      "limit": "32.5 kB",
+      "limit": "33 kB",
       "gzip": true
     },
     {
       "name": "designer UMD (gzip, preact and core inlined)",
       "path": "dist/index.umd.cjs",
-      "limit": "34 kB",
+      "limit": "34.4 kB",
       "gzip": true
     }
   ]

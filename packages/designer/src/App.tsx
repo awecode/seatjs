@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { categoryColors, expandChart, SEAT_SIZE, stagePath, tableSize, validateChart, type Chart, type ChartObject, type LabelScheme, type Point, type Rect, type Section } from '@seatjs/core';
+import { categoryColors, expandChart, validateChart, type Chart, type ChartObject, type Point, type Rect, type Section } from '@seatjs/core';
 import {
   addObject,
   alignObjects,
@@ -10,21 +10,15 @@ import {
   duplicateObjects,
   expandObject,
   explainErrors,
-  fillOutline,
   hideSeats,
   inPolygon,
   moveObjects,
   objectBounds,
-  outlineAround,
   paintSeats,
-  place,
   relabel,
   removeFloor,
   removeObjects,
-  replaceCategory,
-  resizeRow,
   rowFromDrag,
-  rowNames,
   sectionFromPolygon,
   isHidden,
   snapTo,
@@ -37,10 +31,14 @@ import {
   type Template,
 } from './edit';
 import type { History } from './history';
+import type { Sample } from './index';
 import { fmt, type Strings } from './strings';
+import { Btn, NumberField, SelectField } from './fields';
+import { DrawPreview, FocalMark, Handles, ObjectView, rectOf, unplace } from './canvas';
+import { CategoriesPanel, ChartProperties, HIDE, Properties, round1 } from './panels';
 import css from './styles.css?inline';
 
-type Tool =
+export type Tool =
   | 'select'
   | 'pan'
   | 'row'
@@ -59,11 +57,8 @@ type Tool =
   | 'paint';
 
 const GRID = 12;
-const SEAT = SEAT_SIZE - 2;
 const ZOOM_MIN = 0.05;
 const ZOOM_MAX = 8;
-/** Paint target that hides seats instead of colouring them. */
-const HIDE = '\0hide';
 
 interface View {
   x: number;
@@ -86,11 +81,13 @@ export interface AppProps {
   colorScheme: 'light' | 'dark' | 'auto';
   /** Bumped by `Designer.setChart` so the app redraws and drops a stale selection. */
   version: number;
+  /** Ready-made charts shown as extra tiles in the start-from picker. */
+  samples: Sample[];
   strings: Strings;
   onChange: (chart: Chart) => void;
 }
 
-export function App({ hist, colorScheme, version, strings: t, onChange }: AppProps) {
+export function App({ hist, colorScheme, version, samples, strings: t, onChange }: AppProps) {
   const [, rerender] = useState(0);
   const [tool, setTool] = useState<Tool>('select');
   const [sel, setSel] = useState<number[]>([]);
@@ -106,6 +103,8 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   const [bg, setBg] = useState<{ href: string; name: string; opacity: number; x: number; y: number; width: number; height: number } | null>(null);
   const [floor, setFloor] = useState<string | undefined>(undefined);
   const [blank, setBlank] = useState(false);
+  /** Force the start-from picker open even when the chart has objects (the Templates button). */
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [tip, setTip] = useState<{ title: string; key?: string; desc: string; x: number; y: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -129,9 +128,18 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   const shown = (i: number) => !activeFloor || objects[i]!.floor === activeFloor;
 
   useEffect(() => (setSel([]), setFocalSelected(false)), [version]);
+  // Revoke the floor-plan object URL when it changes or the designer unmounts. removeBg and the
+  // replace path revoke too, but a host that loads a tracing image then calls destroy() would leak
+  // it. Only blob: URLs need revoking; the href is always one, but guard so a double-revoke is a no-op.
+  useEffect(() => () => {
+    if (bg?.href.startsWith('blob:')) URL.revokeObjectURL(bg.href);
+  }, [bg?.href]);
 
   // --- history ---------------------------------------------------------------------------------
   const commit = (next: Chart) => {
+    // A no-op edit (a zero-distance nudge, re-selecting the same category) must not fire the host
+    // callback. `hist.set` already ignores it; skip the rerender and onChange too.
+    if (next === hist.present) return;
     hist.set(next);
     rerender((n) => n + 1);
     onChange(hist.present);
@@ -468,11 +476,21 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   const nudge = (dx: number, dy: number) => selected.length && commit(moveObjects(chart, selected, dx, dy));
   const align = (how: Align) => commit(alignObjects(chart, selected, how));
   const patch = (i: number, p: Partial<ChartObject>) => commit(updateObject(chart, i, p));
-  const start = (kind: Template | null) => {
-    if (!kind) return setBlank(true);
-    const next = template(kind, t);
+  // A tile that replaces the whole chart; confirm first when there is work to lose.
+  const replaceWith = (next: Chart) => {
+    if (objects.length && !globalThis.confirm?.(t.confirmReplace)) return;
     commit(next);
     fit(next);
+    closePicker();
+  };
+  const closePicker = () => {
+    setBlank(true);
+    setPickerOpen(false);
+  };
+  const start = (kind: Template | null) => (kind ? replaceWith(template(kind, t)) : closePicker());
+  const startUpload = () => {
+    closePicker();
+    bgInput.current?.click();
   };
 
   // A small circle at (x, y): chairs in the table icons; a square for row/block seats.
@@ -547,7 +565,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
     if (mod) return;
     if (key === ' ' && !el.closest('button')) return run(() => setSpace(true));
     if (key === 'delete' || key === 'backspace') return run(del);
-    if (key === 'escape') return run(() => (poly.length ? setPoly([]) : focalSelected ? setFocalSelected(false) : selected.length ? setSel([]) : setTool('select')));
+    if (key === 'escape') return run(() => (pickerOpen && objects.length ? setPickerOpen(false) : poly.length ? setPoly([]) : focalSelected ? setFocalSelected(false) : selected.length ? setSel([]) : setTool('select')));
     if (key === 'enter' && poly.length) return run(() => finishPolygon(poly));
     // Keyboard users place the active tool in the middle of the view.
     if (key === 'enter' && !el.closest('button') && !['select', 'pan', 'paint'].includes(tool)) return run(() => drop(snapPt(centre())));
@@ -607,6 +625,12 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
     setFocalSelected(false);
     setSel([i]);
   };
+  // Coach quick action: reveal and focus the Categories panel in the left sidebar.
+  const focusCategories = () => {
+    const el = rootRef.current?.querySelector('#sjd-cats') as HTMLElement | null;
+    el?.scrollIntoView({ block: 'nearest' });
+    (el?.querySelector('input, button') as HTMLElement | null)?.focus();
+  };
   const removeBg = () => {
     if (!bg) return;
     URL.revokeObjectURL(bg.href);
@@ -631,6 +655,8 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
             </div>
           </div>
         ))}
+        <span class="sjd-sep" />
+        <Btn label={t.templates} onClick={() => (setPickerOpen(true), setTool('select'), setPoly([]))} d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" tip={tipProps(t.templates, t.startFrom)} />
         <span class="sjd-sep" />
         <Btn label={`${t.undo} (⌘Z)`} disabled={!hist.canUndo} onClick={undo} d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" tip={tipProps(t.undo, t.tipUndo, '⌘Z')} />
         <Btn label={`${t.redo} (⇧⌘Z)`} disabled={!hist.canRedo} onClick={redo} d="M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3" tip={tipProps(t.redo, t.tipRedo, '⇧⌘Z')} />
@@ -807,24 +833,35 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
           )}
         </svg>
         {hint && <div class="sjd-hint">{hint}</div>}
-        {!objects.length && !blank && tool === 'select' && (
+        {(pickerOpen || (!objects.length && !blank)) && tool === 'select' && (
           <div class="sjd-empty" role="group" aria-label={t.startFrom}>
-            <h2>{t.startFrom}</h2>
+            <div class="sjd-empty-head">
+              <h2>{t.startFrom}</h2>
+              {objects.length > 0 && <Btn label={t.close} onClick={() => setPickerOpen(false)} d="M6 6l12 12M18 6L6 18" />}
+            </div>
             <div class="sjd-templates">
-              {templates.map(([kind, c]) => {
+              {[...templates, ...samples.map((s) => [s, s.chart] as const)].map(([key, c]) => {
                 const b = unionRect(c.objects.map(objectBounds))!;
+                const meta = typeof key === 'string' ? { k: key, label: t[key], hint: t[`${key}Hint`] } : { k: `sample-${key.label}`, label: key.label, hint: key.hint };
                 return (
-                  <button key={kind} type="button" class="sjd-template" onClick={() => start(kind)}>
+                  <button key={meta.k} type="button" class="sjd-template" onClick={() => (typeof key === 'string' ? start(key) : replaceWith(key.chart))}>
                     <svg viewBox={`${b.x - 10} ${b.y - 10} ${b.width + 20} ${b.height + 20}`} aria-hidden="true">
                       {c.objects.map((o, i) => (
                         <ObjectView key={i} o={o} i={i} colors={categoryColors(c, expandChart(c), dark ? 'dark' : 'light')} error={false} stageText="" />
                       ))}
                     </svg>
-                    <strong>{t[kind]}</strong>
-                    <span>{t[`${kind}Hint`]}</span>
+                    <strong>{meta.label}</strong>
+                    {meta.hint && <span>{meta.hint}</span>}
                   </button>
                 );
               })}
+              <button type="button" class="sjd-template" onClick={startUpload}>
+                <svg viewBox="0 0 24 24" aria-hidden="true" class="sjd-blank">
+                  <path d="M12 16V7M8 11l4-4 4 4M5 18h14" />
+                </svg>
+                <strong>{t.startUpload}</strong>
+                <span>{t.startUploadHint}</span>
+              </button>
               <button type="button" class="sjd-template" onClick={() => start(null)}>
                 <svg viewBox="0 0 24 24" aria-hidden="true" class="sjd-blank">
                   <path d="M12 7v10M7 12h10" />
@@ -912,7 +949,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
               </button>
             </>
           ) : (
-            <ChartProperties chart={chart} t={t} commit={commit} />
+            <ChartProperties chart={chart} t={t} commit={commit} onAddSeating={() => setTool('section')} onCategories={focusCategories} />
           )}
         </section>
         <section>
@@ -937,614 +974,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   );
 }
 
-// ---------------------------------------------------------------------------------------------
-// Geometry helpers that need the screen, not the chart.
-
-const rectOf = (a: Point, b: Point): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) });
+// Screen-space geometry used by the pointer handlers (the canvas pieces have their own in canvas.tsx).
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const angleTo = (o: ChartObject, p: Point) => (Math.atan2(p.y - (o.y ?? 0), p.x - (o.x ?? 0)) * 180) / Math.PI;
 const rad = (deg: number) => (deg * Math.PI) / 180;
-
-/** Inverse of `place`: a chart point in the object's local frame. */
-function unplace(p: Point, o: ChartObject): Point {
-  const a = (-(o.rotation ?? 0) * Math.PI) / 180;
-  const dx = p.x - (o.x ?? 0);
-  const dy = p.y - (o.y ?? 0);
-  return { x: dx * Math.cos(a) - dy * Math.sin(a), y: dx * Math.sin(a) + dy * Math.cos(a) };
-}
-
-const transform = (o: ChartObject) => `translate(${o.x ?? 0} ${o.y ?? 0}) rotate(${o.rotation ?? 0})`;
-const pointsAttr = (pts: Point[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
-
-// ---------------------------------------------------------------------------------------------
-// Canvas pieces
-
-function Btn({
-  label,
-  d,
-  onClick,
-  pressed,
-  disabled,
-  tip,
-}: {
-  label: string;
-  d: string;
-  onClick: () => void;
-  pressed?: boolean;
-  disabled?: boolean;
-  tip?: JSX.HTMLAttributes<HTMLButtonElement>;
-}) {
-  return (
-    <button type="button" class="sjd-btn" title={tip ? undefined : label} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick} {...tip}>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d={d} />
-      </svg>
-    </button>
-  );
-}
-
-/** Outline of an area or shape in its local frame. */
-function Geometry({ o, class: cls, fill, stroke }: { o: Extract<ChartObject, { type: 'area' | 'shape' }>; class?: string; fill?: string; stroke?: string }) {
-  const w = o.width ?? 100;
-  const h = o.height ?? 60;
-  const props = { class: cls, fill, stroke };
-  if (o.shape === 'polygon') return <polygon {...props} points={pointsAttr(o.points ?? [])} />;
-  if (o.shape === 'ellipse') return <ellipse {...props} rx={w / 2} ry={h / 2} />;
-  if (o.shape === 'stage') return <path {...props} d={stagePath(w, h)} />;
-  return <rect {...props} x={-w / 2} y={-h / 2} width={w} height={h} rx={4} />;
-}
-
-// ponytail: every seat is a DOM node and the whole chart re-renders on each edit; fine for a few
-// thousand seats. Upgrade: memo per object identity, then cull to the viewport like core.
-function ObjectView({ o, i, colors, error, stageText }: { o: ChartObject; i: number; colors: Map<string, string>; error: boolean; stageText: string }) {
-  const e = expandObject(o);
-  const seatFill = (c?: string) => (c && colors.get(c)) || 'var(--sjd-seat)';
-  const cls = `sjd-obj${error ? ' sjd-err' : ''}`;
-  let body: JSX.Element | null = null;
-  if (o.type === 'section') {
-    body = (
-      <>
-        {o.outline && <polygon class={cls} transform={transform(o)} points={pointsAttr(o.outline)} fill-opacity={0.6} />}
-        {!o.outline && error && <rect class="sjd-err" fill="none" {...e.bounds} />}
-        {/* Fat invisible strokes along each row make the gaps between seats grabbable. */}
-        {e.rows.map((r) => (
-          <polyline
-            key={r.label}
-            points={pointsAttr(r.seats.map((id) => e.byId.get(id)!))}
-            fill="none"
-            stroke="transparent"
-            stroke-width={SEAT_SIZE}
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        ))}
-        {e.rows.flatMap((r) =>
-          (r.labels === 'both' ? [r.start, r.end] : r.labels === 'start' ? [r.start] : r.labels === 'end' ? [r.end] : []).map((p, k) => (
-            <text key={`${r.label}${k}`} class="sjd-label" x={p.x} y={p.y}>
-              {r.label}
-            </text>
-          )),
-        )}
-      </>
-    );
-  } else if (o.type === 'table') {
-    const round = (o.shape ?? 'round') === 'round';
-    const [w, h] = tableSize(o);
-    body = (
-      <g transform={transform(o)}>
-        {round ? <circle class={cls} r={w / 2} /> : <rect class={cls} x={-w / 2} y={-h / 2} width={w} height={h} rx={4} />}
-        <text class="sjd-label" transform={`rotate(${-(o.rotation ?? 0)})`}>
-          {o.label}
-        </text>
-      </g>
-    );
-  } else if (o.type === 'booth') {
-    const w = o.width ?? 60;
-    const h = o.height ?? 60;
-    body = (
-      <g transform={transform(o)}>
-        <rect class={cls} x={-w / 2} y={-h / 2} width={w} height={h} rx={4} fill={seatFill(o.category)} />
-        <text class="sjd-seat-label">{o.label}</text>
-      </g>
-    );
-  } else if (o.type === 'area' || o.type === 'shape') {
-    const fill = o.type === 'area' ? seatFill(o.category) : o.fill;
-    body = (
-      <g transform={transform(o)}>
-        <Geometry o={o} class={cls} fill={fill} stroke={o.type === 'shape' ? o.stroke : undefined} />
-        {(o.label || o.shape === 'stage') && <text class="sjd-label">{o.label ?? stageText}</text>}
-        {o.type === 'area' && (
-          <text class="sjd-label" y={14}>
-            {o.capacity}
-          </text>
-        )}
-      </g>
-    );
-  } else if (o.type === 'text') {
-    body = (
-      <text transform={transform(o)} font-size={o.size ?? 14} fill={o.color ?? 'var(--sjd-text)'} text-anchor="middle" dominant-baseline="central" class={error ? 'sjd-err' : undefined}>
-        {o.text}
-      </text>
-    );
-  } else if (o.type === 'image') {
-    body = <image transform={transform(o)} href={o.href} x={-o.width / 2} y={-o.height / 2} width={o.width} height={o.height} opacity={o.opacity ?? 1} />;
-  }
-  return (
-    <g data-i={i}>
-      {body}
-      {o.type !== 'booth' &&
-        e.seats.map((s, k) =>
-          isHidden(o, s.ref.row, s.ref.position) ? (
-            <rect key={k} data-s={k} class="sjd-seat-hidden" transform={`translate(${s.x} ${s.y}) rotate(${s.rotation})`} x={-SEAT / 2} y={-SEAT / 2} width={SEAT} height={SEAT} rx={7} />
-          ) : (
-            <g key={k} transform={`translate(${s.x} ${s.y}) rotate(${s.rotation})`}>
-              <rect data-s={k} class="sjd-seat" x={-SEAT / 2} y={-SEAT / 2} width={SEAT} height={SEAT} rx={7} style={s.category ? `fill:${seatFill(s.category)}` : undefined} />
-              <text class="sjd-seat-label" transform={`rotate(${-s.rotation})`}>
-                {s.label}
-              </text>
-            </g>
-          ),
-        )}
-    </g>
-  );
-}
-
-function FocalMark({ p, k, selected }: { p: Point; k: number; selected: boolean }) {
-  const r = 10 / k;
-  return (
-    <g class="sjd-focal">
-      {selected && <circle class="sjd-focal-sel" cx={p.x} cy={p.y} r={r * 1.5} />}
-      <circle cx={p.x} cy={p.y} r={r} style="pointer-events:none" />
-      <path d={`M${p.x - r * 1.6} ${p.y}H${p.x + r * 1.6}M${p.x} ${p.y - r * 1.6}V${p.y + r * 1.6}`} style="pointer-events:none" />
-      <text x={p.x} y={p.y + r * 2.4} class="sjd-focal-label" font-size={9 / k}>
-        FOCAL
-      </text>
-      <circle cx={p.x} cy={p.y} r={16 / k} fill="transparent" stroke="none" data-focal="1" style="cursor:grab" />
-    </g>
-  );
-}
-
-function Handles({ o, box, k }: { o: ChartObject; box: Rect; k: number }) {
-  const r = 5 / k;
-  const top = { x: box.x + box.width / 2, y: box.y - 24 / k };
-  const pts = o.type === 'section' ? o.outline : o.type === 'area' || o.type === 'shape' ? o.points : undefined;
-  return (
-    <g>
-      <path class="sjd-selbox" d={`M${top.x} ${box.y}V${top.y}`} />
-      <circle class="sjd-handle" data-h="rot" cx={top.x} cy={top.y} r={r} style="cursor:grab" />
-      {pts?.map((p, n) => {
-        const at = place(p, o);
-        return <rect key={n} class="sjd-handle" data-h={n} x={at.x - r} y={at.y - r} width={r * 2} height={r * 2} />;
-      })}
-    </g>
-  );
-}
-
-function DrawPreview({ tool, from, to, colors }: { tool: Tool; from: Point; to: Point; colors: Map<string, string> }) {
-  const r = rectOf(from, to);
-  const ghost = tool === 'row' ? rowFromDrag(from, to) : tool === 'block' ? blockFromRect(r) : undefined;
-  return (
-    <g class="sjd-ghost">
-      {ghost ? <ObjectView o={ghost} i={-1} colors={colors} error={false} stageText="" /> : <rect class="sjd-lasso" {...r} rx={tool === 'ellipse' ? Math.min(r.width, r.height) / 2 : 4} />}
-    </g>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// Panels
-
-function CategoriesPanel({
-  chart,
-  colors,
-  t,
-  active,
-  commit,
-  onPick,
-}: {
-  chart: Chart;
-  colors: Map<string, string>;
-  t: Strings;
-  /** The paint target, or null when not painting. */
-  active: string | undefined | null;
-  commit: (c: Chart) => void;
-  onPick: (key: string | undefined) => void;
-}) {
-  const cats = chart.categories ?? [];
-  const setCat = (k: number, p: Partial<(typeof cats)[number]>) => commit({ ...chart, categories: cats.map((c, j) => (j === k ? { ...c, ...p } : c)) });
-  const add = () => {
-    let n = cats.length + 1;
-    while (cats.some((c) => c.key === `c${n}`)) n++;
-    // No colour: the palette slot follows the colour scheme, as on the booking map.
-    commit({ ...chart, categories: [...cats, { key: `c${n}`, label: `${t.category} ${n}` }] });
-  };
-  return (
-    <section>
-      <h2>{t.categories}</h2>
-      <ul class="sjd-cats">
-        <li class="sjd-cat" data-active={String(active === undefined)}>
-          <button type="button" class="sjd-btn" aria-label={`${t.paint}: ${t.none}`} title={`${t.paint}: ${t.none}`} onClick={() => onPick(undefined)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="7" style="fill:var(--sjd-seat);stroke:none" />
-            </svg>
-          </button>
-          <span style="grid-column:span 3">{t.none}</span>
-        </li>
-        <li class="sjd-cat" data-active={String(active === HIDE)}>
-          <button type="button" class="sjd-btn" aria-label={`${t.paint}: ${t.hideSeats}`} title={`${t.paint}: ${t.hideSeats}`} onClick={() => onPick(HIDE)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="5" y="5" width="14" height="14" rx="4" stroke-dasharray="3 2" />
-            </svg>
-          </button>
-          <span style="grid-column:span 3">{t.hidden}</span>
-        </li>
-        {cats.map((c, k) => (
-          <li key={c.key} class="sjd-cat" data-active={String(active === c.key)}>
-            <input type="color" aria-label={`${c.label} ${t.categoryColor}`} value={colors.get(c.key)} onChange={(e) => setCat(k, { color: e.currentTarget.value })} />
-            <input type="text" aria-label={t.categoryLabel} value={c.label} onChange={(e) => setCat(k, { label: e.currentTarget.value })} />
-            <Btn label={`${t.paint}: ${c.label}`} pressed={active === c.key} onClick={() => onPick(c.key)} d="M4 20c2 0 4-1 4-3s-2-2-2-2l9-9 3 3-9 9" />
-            <Btn label={`${t.removeCategory}: ${c.label}`} onClick={() => commit(replaceCategory(chart, c.key, undefined))} d="M6 6l12 12M18 6L6 18" />
-            <input
-              type="text"
-              aria-label={t.categoryKey}
-              title={t.categoryKey}
-              class="sjd-cat-key"
-              value={c.key}
-              onChange={(e) => {
-                const key = e.currentTarget.value.trim();
-                if (key && !cats.some((x) => x.key === key)) commit(replaceCategory(chart, c.key, key));
-                else e.currentTarget.value = c.key;
-              }}
-            />
-          </li>
-        ))}
-      </ul>
-      <button type="button" class="sjd-btn sjd-btn-outline sjd-btn-block" onClick={add}>
-        + {t.addCategory}
-      </button>
-    </section>
-  );
-}
-
-function ChartProperties({ chart, t, commit }: { chart: Chart; t: Strings; commit: (c: Chart) => void }) {
-  const seats = expandChart(chart).seats.length;
-  return (
-    <>
-      <TextField label={t.name} value={chart.name ?? ''} set={(name) => commit({ ...chart, name: name || undefined })} />
-      <p class="sjd-muted">{fmt(t.seatCount, { n: seats })}</p>
-      {chart.focalPoint && (
-        <button type="button" class="sjd-btn sjd-btn-danger sjd-btn-block" onClick={() => commit({ ...chart, focalPoint: undefined })}>
-          {t.focalRemove}
-        </button>
-      )}
-      <p class="sjd-muted">{t.nothingSelected}</p>
-    </>
-  );
-}
-
-
-function NumberField({ label, value, set, min, step, placeholder }: { label: string; value: number | undefined; set: (v: number | undefined) => void; min?: number; step?: number; placeholder?: string }) {
-  return (
-    <label class="sjd-field">
-      <span>{label}</span>
-      <input
-        type="number"
-        value={value ?? ''}
-        min={min}
-        step={step ?? 1}
-        placeholder={placeholder}
-        onChange={(e) => {
-          const raw = e.currentTarget.value;
-          const v = raw === '' ? undefined : Number(raw);
-          set(v === undefined || Number.isNaN(v) ? undefined : min !== undefined ? Math.max(min, v) : v);
-        }}
-      />
-    </label>
-  );
-}
-
-function TextField({ label, value, set }: { label: string; value: string; set: (v: string) => void }) {
-  return (
-    <label class="sjd-field">
-      <span>{label}</span>
-      <input type="text" value={value} onChange={(e) => set(e.currentTarget.value)} />
-    </label>
-  );
-}
-
-function SelectField<T extends string>({ label, value, options, set }: { label: string; value: T | undefined; options: [T | '', string][]; set: (v: T | undefined) => void }) {
-  return (
-    <label class="sjd-field">
-      <span>{label}</span>
-      <select value={value ?? ''} onChange={(e) => set((e.currentTarget.value || undefined) as T | undefined)}>
-        {options.map(([v, l]) => (
-          <option key={v} value={v}>
-            {l}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function CheckField({ label, value, set }: { label: string; value: boolean; set: (v: boolean) => void }) {
-  return (
-    <label class="sjd-field">
-      <span>{label}</span>
-      <input type="checkbox" checked={value} onChange={(e) => set(e.currentTarget.checked)} />
-    </label>
-  );
-}
-
-function SchemeFields({ label, value, type, set, t }: { label: string; value: LabelScheme | undefined; type: 'numbers' | 'letters'; set: (v: LabelScheme | undefined) => void; t: Strings }) {
-  const s = value ?? {};
-  // Drop keys set back to their defaults so the JSON stays compact.
-  const upd = (p: Partial<LabelScheme>) => {
-    const next: LabelScheme = { ...s, ...p };
-    for (const k of Object.keys(next) as (keyof LabelScheme)[]) if (next[k] === undefined || next[k] === false || next[k] === '') delete next[k];
-    if (next.type === type) delete next.type;
-    if (next.start === 1) delete next.start;
-    if (next.step === 1) delete next.step;
-    set(Object.keys(next).length ? next : undefined);
-  };
-  return (
-    <fieldset class="sjd-fieldset">
-      <legend>{label}</legend>
-      <SelectField
-        label={t.scheme}
-        value={s.type ?? type}
-        options={[
-          ['numbers', t.schemeNumbers],
-          ['letters', t.schemeLetters],
-        ]}
-        set={(v) => upd({ type: v })}
-      />
-      <NumberField label={t.start} value={s.start ?? 1} min={1} set={(v) => upd({ start: v })} />
-      <NumberField label={t.step} value={s.step ?? 1} min={1} set={(v) => upd({ step: v })} />
-      <TextField label={t.prefix} value={s.prefix ?? ''} set={(v) => upd({ prefix: v })} />
-      <TextField label={t.skip} value={(s.skip ?? []).join(', ')} set={(v) => upd({ skip: v.split(',').map((x) => x.trim()).filter(Boolean) })} />
-      <CheckField label={t.reversed} value={!!s.reverse} set={(v) => upd({ reverse: v })} />
-    </fieldset>
-  );
-}
-
-function Properties({ o, chart, t, set }: { o: ChartObject; chart: Chart; t: Strings; set: (p: Partial<ChartObject>) => void }) {
-  const cats: [string, string][] = [['', t.none], ...(chart.categories ?? []).map((c): [string, string] => [c.key, c.label])];
-  const category = 'category' in o && <SelectField label={t.category} value={o.category} options={cats} set={(v) => set({ category: v })} />;
-  const placed = (
-    <>
-      <div class="sjd-pair">
-        <NumberField label={t.x} value={round1(o.x ?? 0)} set={(v) => set({ x: v ?? 0 })} />
-        <NumberField label={t.y} value={round1(o.y ?? 0)} set={(v) => set({ y: v ?? 0 })} />
-      </div>
-      <NumberField label={t.rotation} value={o.rotation ?? 0} set={(v) => set({ rotation: v || undefined })} />
-    </>
-  );
-  const size = (w: number | undefined, h: number | undefined, wPh?: string) => (
-    <div class="sjd-pair">
-      <NumberField label={t.width} value={w} min={1} placeholder={wPh} set={(v) => set({ width: v } as Partial<ChartObject>)} />
-      <NumberField label={t.height} value={h} min={1} set={(v) => set({ height: v } as Partial<ChartObject>)} />
-    </div>
-  );
-
-  const seatIds = (obj: Extract<ChartObject, { type: 'section' | 'table' }>) => {
-    const s = expandObject(obj).seats.filter((x) => !isHidden(obj, x.ref.row, x.ref.position));
-    if (!s.length) return null;
-    const first = s[0]!.id;
-    const last = s[s.length - 1]!.id;
-    return (
-      <p class="sjd-seat-ids">
-        {t.seatIds}: <code>{s.length === 1 ? first : `${first} … ${last}`}</code> ({s.length})
-      </p>
-    );
-  };
-
-  if (o.type === 'section') {
-    const rows = o.rows;
-    const first = rows[0]!.count;
-    const diffs = rows.slice(1).map((r, k) => r.count - rows[k]!.count);
-    // The per-row step, when the counts grow evenly (a plain block is step 0).
-    const step = diffs.every((d) => d === diffs[0]) ? (diffs[0] ?? 0) : undefined;
-    const setRows = (n: number) => set({ rows: Array.from({ length: n }, (_, k) => rows[k] ?? { count: Math.max(1, rows[rows.length - 1]!.count + (step ?? 0) * (k - rows.length + 1)) }) });
-    const setRow = (r: number, p: Partial<(typeof rows)[number]>) => set({ rows: rows.map((x, k) => (k === r ? { ...x, ...p } : x)) });
-    const names = rowNames(o);
-    return (
-      <>
-        <TextField label={t.label} value={o.label ?? ''} set={(v) => set({ label: v || undefined })} />
-        {seatIds(o)}
-        {category}
-        {placed}
-        <NumberField label={t.rows} value={rows.length} min={1} set={(v) => v && setRows(v)} />
-        {/* Changing the first row shifts every row by the same amount, so mixed counts keep their shape. */}
-        <NumberField label={t.seatsFirstRow} value={first} min={1} set={(v) => v && set({ rows: rows.map((r) => resizeRow(r, Math.max(1, r.count + v - first))) })} />
-        <NumberField label={t.perRow} value={step} placeholder={t.mixed} set={(d) => d !== undefined && set({ rows: rows.map((r, k) => resizeRow(r, Math.max(1, first + d * k))) })} />
-        <NumberField label={t.curve} value={o.curve ?? 0} min={-180} step={5} set={(v) => set({ curve: v || undefined })} />
-        <table class="sjd-rows">
-          <thead>
-            <tr>
-              <th>{t.rowLabel}</th>
-              <th>{t.seats}</th>
-              <th>{t.curve}</th>
-              <th>{t.gapsAfter}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, r) => (
-              <tr key={r}>
-                <td>
-                  <input type="text" aria-label={`${t.rowLabel} ${r + 1}`} value={row.label ?? ''} placeholder={names[r]} onChange={(e) => setRow(r, { label: e.currentTarget.value || undefined })} />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    min={1}
-                    aria-label={`${t.seats}, ${names[r] ?? r + 1}`}
-                    value={row.count}
-                    onChange={(e) => {
-                      const n = Math.max(1, Math.round(Number(e.currentTarget.value)) || 1);
-                      set({ rows: rows.map((x, k) => (k === r ? resizeRow(x, n) : x)) });
-                    }}
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    step={5}
-                    aria-label={`${t.curve}, ${names[r] ?? r + 1}`}
-                    value={row.curve ?? ''}
-                    placeholder={String(o.curve ?? 0)}
-                    onChange={(e) => setRow(r, { curve: e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value) })}
-                  />
-                </td>
-                <td>
-                  <input
-                    type="text"
-                    aria-label={`${t.gapsAfter}, ${names[r] ?? r + 1}`}
-                    value={(row.gaps ?? []).join(', ')}
-                    placeholder="–"
-                    onChange={(e) => {
-                      const gaps = e.currentTarget.value.split(/[\s,]+/).map(Number).filter((g) => Number.isInteger(g) && g > 0);
-                      setRow(r, { gaps: gaps.length ? gaps : undefined });
-                    }}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div class="sjd-pair">
-          <NumberField label={t.spacing} value={o.seatSpacing ?? 36} min={1} set={(v) => set({ seatSpacing: v === 36 ? undefined : v })} />
-          <NumberField label={t.rowSpacing} value={o.rowSpacing ?? 36} min={1} set={(v) => set({ rowSpacing: v === 36 ? undefined : v })} />
-        </div>
-        <SelectField
-          label={t.align}
-          value={o.align}
-          options={[
-            ['', t.alignCentreRows],
-            ['start', t.alignStartRows],
-          ]}
-          set={(v) => set({ align: v })}
-        />
-        <SelectField
-          label={t.rowLabelPosition}
-          value={o.rowLabelPosition}
-          options={[
-            ['', t.both],
-            ['start', t.start],
-            ['end', t.end],
-            ['none', t.none],
-          ]}
-          set={(v) => set({ rowLabelPosition: v })}
-        />
-        <SchemeFields label={t.rowLabels} value={o.rowLabels} type="letters" t={t} set={(v) => set({ rowLabels: v })} />
-        <SchemeFields label={t.seatLabels} value={o.seatLabels} type="numbers" t={t} set={(v) => set({ seatLabels: v })} />
-        <button type="button" class="sjd-btn" onClick={() => set({ outline: o.outline ? undefined : outlineAround(o) })}>
-          {o.outline ? t.outlineRemove : t.outlineAdd}
-        </button>
-        {o.outline && (
-          <>
-            <button type="button" class="sjd-btn" onClick={() => set(fillOutline(o))}>
-              {t.fillOutline}
-            </button>
-            <p class="sjd-muted">{t.editPoints}</p>
-          </>
-        )}
-      </>
-    );
-  }
-  if (o.type === 'table') {
-    return (
-      <>
-        <TextField label={t.label} value={o.label} set={(v) => set({ label: v })} />
-        {seatIds(o)}
-        {category}
-        {placed}
-        <SelectField
-          label={t.shape}
-          value={o.shape ?? 'round'}
-          options={[
-            ['round', t.roundTable],
-            ['rect', t.rectTable],
-          ]}
-          set={(v) => set({ shape: v === 'round' ? undefined : v })}
-        />
-        <NumberField label={t.seats} value={o.seats} min={1} set={(v) => v && set({ seats: v })} />
-        {size(o.width, o.shape === 'rect' ? o.height : undefined, t.auto)}
-        <CheckField label={t.bookWhole} value={!!o.bookAsWhole} set={(v) => set({ bookAsWhole: v || undefined })} />
-        <SchemeFields label={t.seatLabels} value={o.seatLabels} type="numbers" t={t} set={(v) => set({ seatLabels: v })} />
-      </>
-    );
-  }
-  if (o.type === 'booth') {
-    return (
-      <>
-        <TextField label={t.label} value={o.label} set={(v) => set({ label: v })} />
-        {category}
-        {placed}
-        {size(o.width ?? 60, o.height ?? 60)}
-      </>
-    );
-  }
-  if (o.type === 'area' || o.type === 'shape') {
-    const shapes: [string, string][] = [
-      ['rect', t.rect],
-      ['ellipse', t.ellipse],
-      ['polygon', t.polygon],
-      ...(o.type === 'shape' ? ([['stage', t.stage]] as [string, string][]) : []),
-    ];
-    const setShape = (v: string | undefined) => {
-      const w = o.width ?? 100;
-      const h = o.height ?? 60;
-      // Switching to polygon seeds the corners from the current box so there is something to drag.
-      if (v === 'polygon')
-        set({ shape: 'polygon', points: [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }] } as Partial<ChartObject>);
-      else set({ shape: v === 'rect' ? undefined : v, points: undefined } as Partial<ChartObject>);
-    };
-    return (
-      <>
-        {o.type === 'area' ? (
-          <>
-            <TextField label={t.label} value={o.label} set={(v) => set({ label: v })} />
-            <NumberField label={t.capacity} value={o.capacity} min={1} set={(v) => v && set({ capacity: v })} />
-            {category}
-          </>
-        ) : (
-          <>
-            <TextField label={t.label} value={o.label ?? ''} set={(v) => set({ label: v || undefined })} />
-            <label class="sjd-field">
-              <span>{t.fill}</span>
-              <input type="color" value={o.fill ?? '#ffffff'} onChange={(e) => set({ fill: e.currentTarget.value })} />
-            </label>
-          </>
-        )}
-        {placed}
-        <SelectField label={t.shape} value={o.points?.length ? 'polygon' : (o.shape ?? 'rect')} options={shapes} set={setShape} />
-        {o.points?.length ? <p class="sjd-muted">{t.editPoints}</p> : size(o.width, o.height)}
-      </>
-    );
-  }
-  if (o.type === 'text') {
-    return (
-      <>
-        <TextField label={t.text} value={o.text} set={(v) => set({ text: v })} />
-        <NumberField label={t.fontSize} value={o.size ?? 14} min={1} set={(v) => set({ size: v === 14 ? undefined : v })} />
-        <label class="sjd-field">
-          <span>{t.color}</span>
-          <input type="color" value={o.color ?? '#1d2330'} onChange={(e) => set({ color: e.currentTarget.value })} />
-        </label>
-        {placed}
-      </>
-    );
-  }
-  return (
-    <>
-      {placed}
-      {size(o.width, o.height)}
-      <label class="sjd-field">
-        <span>{t.opacity}</span>
-        <input type="range" min="0.05" max="1" step="0.05" value={o.opacity ?? 1} onInput={(e) => set({ opacity: Number(e.currentTarget.value) === 1 ? undefined : Number(e.currentTarget.value) })} />
-      </label>
-    </>
-  );
-}
-
-const round1 = (v: number) => Math.round(v * 10) / 10;
