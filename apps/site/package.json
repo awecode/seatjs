@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "nuxt dev --port 5190",
     "build": "nuxt build",
+    "site:build": "pnpm --dir ../.. build && nuxt build",
     "preview": "nuxt preview --port 5191",
     "postinstall": "nuxt prepare"
   },
