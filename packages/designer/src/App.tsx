@@ -76,6 +76,7 @@ type Drag =
   | { kind: 'move'; from: Point; base: Chart; idx: number[]; moved: boolean; box: Rect; others: Rect[]; gx?: number; gy?: number }
   | { kind: 'rotate'; i: number; base: Chart; start: number; moved: boolean }
   | { kind: 'vertex'; i: number; k: number; base: Chart; moved: boolean }
+  | { kind: 'focal'; from: Point; base: Chart; origin: Point; moved: boolean }
   | { kind: 'marquee'; from: Point; to: Point; keep: number[] }
   | { kind: 'draw'; from: Point; to: Point; gx?: number; gy?: number }
   | { kind: 'lasso'; pts: Point[]; seat?: SeatRef };
@@ -93,6 +94,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   const [, rerender] = useState(0);
   const [tool, setTool] = useState<Tool>('select');
   const [sel, setSel] = useState<number[]>([]);
+  const [focalSelected, setFocalSelected] = useState(false);
   const [view, setView] = useState<View>({ x: -400, y: -300, k: 1 });
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -101,10 +103,13 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   const [paintCat, setPaintCat] = useState<string | undefined>(undefined);
   const [snap, setSnap] = useState(true);
   const [space, setSpace] = useState(false);
-  const [bg, setBg] = useState<{ href: string; opacity: number; width: number; height: number } | null>(null);
+  const [bg, setBg] = useState<{ href: string; name: string; opacity: number; x: number; y: number; width: number; height: number } | null>(null);
   const [floor, setFloor] = useState<string | undefined>(undefined);
   const [blank, setBlank] = useState(false);
+  const [tip, setTip] = useState<{ title: string; key?: string; desc: string; x: number; y: number } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const bgInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const imageAt = useRef<Point>({ x: 0, y: 0 });
 
@@ -123,7 +128,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   /** Objects on another floor are not drawn and cannot be picked. */
   const shown = (i: number) => !activeFloor || objects[i]!.floor === activeFloor;
 
-  useEffect(() => setSel([]), [version]);
+  useEffect(() => (setSel([]), setFocalSelected(false)), [version]);
 
   // --- history ---------------------------------------------------------------------------------
   const commit = (next: Chart) => {
@@ -216,6 +221,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   const create = (o: ChartObject, c: Chart = chart) => {
     commit(addObject(c, relabel(c, activeFloor ? { ...o, floor: activeFloor } : o)));
     setSel([c.objects.length]);
+    setFocalSelected(false);
     setTool('select');
   };
 
@@ -263,6 +269,8 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
         return imageInput.current!.click();
       case 'focal':
         commit({ ...chart, focalPoint: from });
+        setSel([]);
+        setFocalSelected(true);
         return setTool('select');
     }
   };
@@ -304,6 +312,12 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
         const handle = target.getAttribute('data-h');
         if (handle === 'rot') return setDrag({ kind: 'rotate', i: selected[0]!, base: chart, start: angleTo(objects[selected[0]!]!, p), moved: false });
         if (handle) return setDrag({ kind: 'vertex', i: selected[0]!, k: Number(handle), base: chart, moved: false });
+        if (target.closest('[data-focal]') && chart.focalPoint) {
+          setSel([]);
+          setFocalSelected(true);
+          return setDrag({ kind: 'focal', from: p, base: chart, origin: chart.focalPoint, moved: false });
+        }
+        setFocalSelected(false);
         if (i < 0) {
           if (!e.shiftKey) setSel([]);
           return setDrag({ kind: 'marquee', from: p, to: p, keep: e.shiftKey ? selected : [] });
@@ -375,6 +389,12 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
         live(updateObject(drag.base, drag.i, { [key]: pts }), !drag.moved);
         return setDrag({ ...drag, moved: true });
       }
+      case 'focal': {
+        const next = snapPt({ x: drag.origin.x + p.x - drag.from.x, y: drag.origin.y + p.y - drag.from.y });
+        if (!drag.moved && next.x === drag.origin.x && next.y === drag.origin.y) return;
+        live({ ...drag.base, focalPoint: { x: round1(next.x), y: round1(next.y) } }, !drag.moved);
+        return setDrag({ ...drag, moved: true });
+      }
       case 'marquee':
         return setDrag({ ...drag, to: p });
       case 'draw': {
@@ -390,7 +410,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
     const d = drag;
     setDrag(null);
     if (!d) return;
-    if ((d.kind === 'move' || d.kind === 'rotate' || d.kind === 'vertex') && d.moved) onChange(hist.present);
+    if ((d.kind === 'move' || d.kind === 'rotate' || d.kind === 'vertex' || d.kind === 'focal') && d.moved) onChange(hist.present);
     if (d.kind === 'marquee') {
       const r = rectOf(d.from, d.to);
       const hits = objects.map((o, i) => (shown(i) && overlaps(objectBounds(o), r) ? i : -1)).filter((i) => i >= 0 && !d.keep.includes(i));
@@ -429,7 +449,12 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   };
 
   // --- commands --------------------------------------------------------------------------------
+  const removeFocal = () => {
+    commit({ ...chart, focalPoint: undefined });
+    setFocalSelected(false);
+  };
   const del = () => {
+    if (focalSelected && chart.focalPoint) return removeFocal();
     if (!selected.length) return;
     commit(removeObjects(chart, selected));
     setSel([]);
@@ -450,47 +475,60 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
     fit(next);
   };
 
-  // A small circle at (x, y): chairs in the table icons.
+  // A small circle at (x, y): chairs in the table icons; a square for row/block seats.
   const dot = (x: number, y: number) => `M${x - 1.5} ${y}a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0`;
-  const groups: [string, [Tool, string, string, string][]][] = [
+  const sq = (x: number, y: number, s: number) => `M${x} ${y}h${s}v${s}h-${s}z`;
+  const groups: [string, [Tool, string, string, string, string][]][] = [
     [
       '',
       [
-        ['select', t.select, 'V', 'M5 3l12 8-5 1.5L9 18z'],
-        ['pan', t.pan, 'H', 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3'],
-        ['paint', t.paint, 'P', 'M4 20c2 0 4-1 4-3s-2-2-2-2l9-9 3 3-9 9M14 7l3 3'],
+        ['select', t.select, 'V', t.tipSelect, 'M5 3l12 8-5 1.5L9 18z'],
+        ['pan', t.pan, 'H', t.tipPan, 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3'],
+        ['paint', t.paint, 'P', t.tipPaint, 'M4 20c2 0 4-1 4-3s-2-2-2-2l9-9 3 3-9 9M14 7l3 3'],
       ],
     ],
     [
       t.groupSeats,
       [
-        ['row', t.row, 'R', 'M3 12h.01M8 12h.01M13 12h.01M18 12h.01M21 12h.01'],
-        ['block', t.block, 'B', 'M5 7h.01M10 7h.01M15 7h.01M20 7h.01M5 12h.01M10 12h.01M15 12h.01M20 12h.01M5 17h.01M10 17h.01M15 17h.01M20 17h.01'],
-        ['section', t.section, 'S', 'M4 8l8-5 8 5-2 12H6z'],
+        ['row', t.row, 'R', t.tipRow, [3, 10, 17].map((x) => sq(x, 10, 4)).join('')],
+        ['block', t.block, 'B', t.tipBlock, [3.5, 10.25, 17].flatMap((y) => [3.5, 10.25, 17].map((x) => sq(x, y, 3.5))).join('')],
+        ['section', t.section, 'S', t.tipSection, 'M4 8l8-5 8 5-2 12H6z'],
       ],
     ],
     [
       t.groupTables,
       [
-        ['roundTable', t.roundTable, 'T', `M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0${[0, 60, 120, 180, 240, 300].map((a) => dot(12 + 8.5 * Math.cos(rad(a)), 12 + 8.5 * Math.sin(rad(a)))).join('')}`],
-        ['rectTable', t.rectTable, '', `M5 9h14v6H5z${[7, 12, 17].map((x) => dot(x, 5.5) + dot(x, 18.5)).join('')}`],
-        ['booth', t.booth, '', 'M4 9l8-5 8 5M6 8v12h12V8M10 20v-6h4v6'],
+        ['roundTable', t.roundTable, 'T', t.tipRoundTable, `M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0${[0, 60, 120, 180, 240, 300].map((a) => dot(12 + 8.5 * Math.cos(rad(a)), 12 + 8.5 * Math.sin(rad(a)))).join('')}`],
+        ['rectTable', t.rectTable, '', t.tipRectTable, `M5 9h14v6H5z${[7, 12, 17].map((x) => dot(x, 5.5) + dot(x, 18.5)).join('')}`],
+        ['booth', t.booth, '', t.tipBooth, 'M4 9l8-5 8 5M6 8v12h12V8M10 20v-6h4v6'],
       ],
     ],
-    [t.groupAreas, [['area', t.area, 'A', 'M3 3h18v18H3zM12 8.5m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 17c0-2.2 1.8-4 4-4s4 1.8 4 4']]],
+    [t.groupAreas, [['area', t.area, 'A', t.tipArea, 'M3 3h18v18H3zM12 8.5m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 17c0-2.2 1.8-4 4-4s4 1.8 4 4']]],
     [
       t.groupDecor,
       [
-        ['stage', t.stage, 'G', 'M3 6h18v8q-9 6-18 0z'],
-        ['rect', t.rect, '', 'M4 6h16v12H4z'],
-        ['ellipse', t.ellipse, '', 'M12 12m-8 0a8 6 0 1 0 16 0a8 6 0 1 0-16 0'],
-        ['text', t.text, 'X', 'M5 5h14M12 5v14'],
-        ['image', t.image, '', 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M16 9m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0'],
-        ['focal', t.focal, '', 'M12 12m-6 0a6 6 0 1 0 12 0a6 6 0 1 0-12 0M12 2v4M12 18v4M2 12h4M18 12h4'],
+        ['stage', t.stage, 'G', t.tipStage, 'M3 6h18v8q-9 6-18 0z'],
+        ['rect', t.rect, '', t.tipShape, 'M4 6h16v12H4z'],
+        ['ellipse', t.ellipse, '', t.tipShape, 'M12 12m-8 0a8 6 0 1 0 16 0a8 6 0 1 0-16 0'],
+        ['text', t.text, 'X', t.tipText, 'M5 5h14M12 5v14'],
+        ['image', t.image, '', t.tipImage, 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M16 9m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0'],
+        ['focal', t.focal, '', t.tipFocal, 'M12 12m-6 0a6 6 0 1 0 12 0a6 6 0 1 0-12 0M12 2v4M12 18v4M2 12h4M18 12h4'],
       ],
     ],
   ];
   const tools = groups.flatMap(([, list]) => list);
+  const showTip = (el: HTMLElement, title: string, desc: string, key?: string) => {
+    const root = rootRef.current?.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const w = root?.width || 800;
+    setTip({ title, key, desc, x: Math.max(8, Math.min(w - 228, r.left - (root?.left ?? 0) + r.width / 2 - 110)), y: r.bottom - (root?.top ?? 0) + 6 });
+  };
+  const tipProps = (title: string, desc: string, key?: string): JSX.HTMLAttributes<HTMLButtonElement> => ({
+    onMouseEnter: (e) => showTip(e.currentTarget, title, desc, key),
+    onMouseLeave: () => setTip(null),
+    onFocus: (e) => showTip(e.currentTarget, title, desc, key),
+    onBlur: () => setTip(null),
+  });
 
   // --- keyboard --------------------------------------------------------------------------------
   const onKeyDown = (e: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
@@ -509,7 +547,7 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
     if (mod) return;
     if (key === ' ' && !el.closest('button')) return run(() => setSpace(true));
     if (key === 'delete' || key === 'backspace') return run(del);
-    if (key === 'escape') return run(() => (poly.length ? setPoly([]) : selected.length ? setSel([]) : setTool('select')));
+    if (key === 'escape') return run(() => (poly.length ? setPoly([]) : focalSelected ? setFocalSelected(false) : selected.length ? setSel([]) : setTool('select')));
     if (key === 'enter' && poly.length) return run(() => finishPolygon(poly));
     // Keyboard users place the active tool in the middle of the view.
     if (key === 'enter' && !el.closest('button') && !['select', 'pan', 'paint'].includes(tool)) return run(() => drop(snapPt(centre())));
@@ -527,16 +565,23 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   // --- render ----------------------------------------------------------------------------------
   const one = selected.length === 1 ? objects[selected[0]!] : undefined;
   const selBox = unionRect(selected.map((i) => objectBounds(objects[i]!)));
+  const focalActive = focalSelected && !!chart.focalPoint;
   const hint =
     tool === 'section'
       ? t.hintSection
       : tool === 'paint'
         ? t.hintPaint
-        : ['row', 'block', 'booth', 'area', 'stage', 'rect', 'ellipse'].includes(tool)
-          ? t.hintDrag
-          : tool === 'select' || tool === 'pan'
-            ? ''
-            : t.hintClick;
+        : tool === 'focal' && chart.focalPoint
+          ? t.hintFocalMove
+          : ['row', 'block', 'booth', 'area', 'stage', 'rect', 'ellipse'].includes(tool)
+            ? t.hintDrag
+            : tool === 'select'
+              ? focalActive
+                ? t.hintFocalSelected
+                : t.hintSelect
+              : tool === 'pan'
+                ? t.hintPan
+                : t.hintClick;
   const guide = drag?.kind === 'move' || drag?.kind === 'draw' ? drag : tool === 'section' ? hover : null;
   const templates = useMemo(() => (['theatre', 'grid', 'banquet'] as const).map((k) => [k, template(k, t)] as const), [t]);
 
@@ -559,11 +604,18 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
   };
   const pick = (i: number) => {
     if (!shown(i)) setFloor(undefined);
+    setFocalSelected(false);
     setSel([i]);
+  };
+  const removeBg = () => {
+    if (!bg) return;
+    URL.revokeObjectURL(bg.href);
+    setBg(null);
+    if (bgInput.current) bgInput.current.value = '';
   };
 
   return (
-    <div class="sjd" data-scheme={colorScheme} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+    <div ref={rootRef} class="sjd" data-scheme={colorScheme} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
       <style>{css}</style>
       <div class="sjd-mobile" role="note">
         {t.mobile}
@@ -573,30 +625,39 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
           <div key={name} class="sjd-group" role="group" aria-label={name || t.tools}>
             {name && <span class="sjd-group-label">{name}</span>}
             <div class="sjd-group-btns">
-              {list.map(([id, label, key, d]) => (
-                <Btn key={id} label={key ? `${label} (${key})` : label} pressed={tool === id} onClick={() => (setTool(id), setPoly([]))} d={d} />
+              {list.map(([id, label, key, desc, d]) => (
+                <Btn key={id} label={key ? `${label} (${key})` : label} pressed={tool === id} onClick={() => (setTool(id), setPoly([]))} d={d} tip={tipProps(label, desc, key || undefined)} />
               ))}
             </div>
           </div>
         ))}
         <span class="sjd-sep" />
-        <Btn label={`${t.undo} (⌘Z)`} disabled={!hist.canUndo} onClick={undo} d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" />
-        <Btn label={`${t.redo} (⇧⌘Z)`} disabled={!hist.canRedo} onClick={redo} d="M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3" />
-        <Btn label={`${t.duplicate} (⌘D)`} disabled={!selected.length} onClick={dup} d="M8 8h12v12H8zM4 16V4h12" />
-        <Btn label={`${t.delete} (Del)`} disabled={!selected.length} onClick={del} d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />
+        <Btn label={`${t.undo} (⌘Z)`} disabled={!hist.canUndo} onClick={undo} d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" tip={tipProps(t.undo, t.tipUndo, '⌘Z')} />
+        <Btn label={`${t.redo} (⇧⌘Z)`} disabled={!hist.canRedo} onClick={redo} d="M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3" tip={tipProps(t.redo, t.tipRedo, '⇧⌘Z')} />
+        <Btn label={`${t.duplicate} (⌘D)`} disabled={!selected.length} onClick={dup} d="M8 8h12v12H8zM4 16V4h12" tip={tipProps(t.duplicate, t.tipDuplicate, '⌘D')} />
+        <Btn label={`${t.delete} (Del)`} disabled={!selected.length && !focalActive} onClick={del} d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" tip={tipProps(t.delete, t.tipDelete, 'Del')} />
         <span class="sjd-spacer" />
-        <button type="button" class="sjd-toggle" role="switch" aria-checked={snap} title={t.snap} onClick={() => setSnap(!snap)}>
+        <button type="button" class="sjd-toggle" role="switch" aria-checked={snap} aria-label={t.snap} onClick={() => setSnap(!snap)} {...tipProps(t.snap, t.tipSnap)}>
           <span class="sjd-switch" aria-hidden="true" />
           {t.snapShort}
         </button>
         <span class="sjd-sep" />
-        <Btn label={`${t.zoomOut} (-)`} onClick={() => zoomBy(0.8)} d="M5 12h14" />
+        <Btn label={`${t.zoomOut} (-)`} onClick={() => zoomBy(0.8)} d="M5 12h14" tip={tipProps(t.zoomOut, t.tipZoomOut, '-')} />
         <span class="sjd-zoom" aria-live="polite">
           {Math.round(view.k * 100)}%
         </span>
-        <Btn label={`${t.zoomIn} (+)`} onClick={() => zoomBy(1.25)} d="M5 12h14M12 5v14" />
-        <Btn label={`${t.zoomFit} (0)`} onClick={() => fit()} d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+        <Btn label={`${t.zoomIn} (+)`} onClick={() => zoomBy(1.25)} d="M5 12h14M12 5v14" tip={tipProps(t.zoomIn, t.tipZoomIn, '+')} />
+        <Btn label={`${t.zoomFit} (0)`} onClick={() => fit()} d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" tip={tipProps(t.zoomFit, t.tipZoomFit, '0')} />
       </div>
+      {tip && (
+        <div class="sjd-tip" role="tooltip" style={{ left: `${tip.x}px`, top: `${tip.y}px` }}>
+          <div class="sjd-tip-head">
+            <strong>{tip.title}</strong>
+            {tip.key && <kbd>{tip.key}</kbd>}
+          </div>
+          <p>{tip.desc}</p>
+        </div>
+      )}
 
       <aside class="sjd-panel sjd-panel-left">
         <CategoriesPanel chart={chart} colors={colors} t={t} active={tool === 'paint' ? paintCat : null} commit={commit} onPick={(k) => (setPaintCat(k), setTool('paint'))} />
@@ -622,42 +683,90 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
               <Btn label={t.removeFloor} onClick={() => (commit(removeFloor(chart, activeFloor)), setFloor(undefined))} d="M6 6l12 12M18 6L6 18" />
             </div>
           )}
-          <button type="button" class="sjd-btn" onClick={addFloor}>
+          <button type="button" class="sjd-btn sjd-btn-outline sjd-btn-block" onClick={addFloor}>
             + {t.addFloor}
           </button>
         </section>
         <section>
           <h2>{t.background}</h2>
           <input
+            ref={bgInput}
             type="file"
             accept="image/*"
             aria-label={t.background}
+            hidden
             onChange={(e) => {
               const file = e.currentTarget.files?.[0];
               if (!file) return;
               const href = URL.createObjectURL(file);
               const img = new Image();
-              img.onload = () => setBg({ href, opacity: 0.5, width: img.naturalWidth, height: img.naturalHeight });
+              img.onload = () =>
+                setBg((prev) => {
+                  if (prev) URL.revokeObjectURL(prev.href);
+                  return { href, name: file.name, opacity: 0.5, x: 0, y: 0, width: img.naturalWidth || 800, height: img.naturalHeight || 600 };
+                });
               img.src = href;
             }}
           />
+          <button type="button" class="sjd-btn sjd-btn-outline sjd-btn-block" onClick={() => bgInput.current?.click()}>
+            {t.backgroundUpload}
+          </button>
           {bg && (
             <>
+              <p class="sjd-bg-name" title={bg.name}>
+                {bg.name}
+              </p>
               <label class="sjd-field">
                 <span>{t.backgroundOpacity}</span>
                 <input type="range" min="0.05" max="1" step="0.05" value={bg.opacity} onInput={(e) => setBg({ ...bg, opacity: Number(e.currentTarget.value) })} />
               </label>
               <label class="sjd-field">
                 <span>{t.width}</span>
-                <input type="number" value={bg.width} onChange={(e) => setBg({ ...bg, height: (bg.height * Number(e.currentTarget.value)) / bg.width, width: Number(e.currentTarget.value) })} />
+                <input
+                  type="number"
+                  min={1}
+                  value={Math.round(bg.width)}
+                  onChange={(e) => {
+                    const w = Math.max(1, Number(e.currentTarget.value) || bg.width);
+                    setBg({ ...bg, width: w, height: Math.round((bg.height * w) / bg.width) });
+                  }}
+                />
               </label>
-              <button class="sjd-btn" onClick={() => (URL.revokeObjectURL(bg.href), setBg(null))}>
+              <div class="sjd-pair">
+                <NumberField label={t.x} value={bg.x} set={(v) => setBg({ ...bg, x: v ?? 0 })} />
+                <NumberField label={t.y} value={bg.y} set={(v) => setBg({ ...bg, y: v ?? 0 })} />
+              </div>
+              <button type="button" class="sjd-btn sjd-btn-danger sjd-btn-block" onClick={removeBg}>
                 {t.backgroundRemove}
               </button>
             </>
           )}
         </section>
-        <p class="sjd-muted">{t.shortcuts}</p>
+        <details class="sjd-shortcuts">
+          <summary>{t.shortcuts}</summary>
+          <dl>
+            {(
+              [
+                ['V / H / P', `${t.select}, ${t.pan}, ${t.paint}`],
+                ['R / B / S', `${t.row}, ${t.block}, ${t.section}`],
+                ['T / A / G / X', `${t.roundTable}, ${t.area}, ${t.stage}, ${t.text}`],
+                ['⌘Z / ⇧⌘Z', `${t.undo} / ${t.redo}`],
+                ['⌘D / Del', `${t.duplicate} / ${t.delete}`],
+                ['Arrows', t.shortcutNudge],
+                ['Space', t.shortcutPan],
+                ['+ / - / 0', t.shortcutZoom],
+                ['Enter', t.shortcutPlace],
+              ] as const
+            ).map(([k, desc]) => (
+              <div key={k}>
+                <dt>
+                  <kbd>{k}</kbd>
+                </dt>
+                <dd>{desc}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       </aside>
 
       <div class="sjd-canvas" data-tool={tool} data-panning={String(space || drag?.kind === 'pan')}>
@@ -680,9 +789,9 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
             </pattern>
           </defs>
           <rect x={view.x} y={view.y} width={size.w / view.k} height={size.h / view.k} fill="url(#sjd-grid)" />
-          {bg && <image href={bg.href} x={0} y={0} width={bg.width} height={bg.height} opacity={bg.opacity} style="pointer-events:none" />}
+          {bg && <image href={bg.href} x={bg.x} y={bg.y} width={bg.width} height={bg.height} opacity={bg.opacity} style="pointer-events:none" />}
           {objects.map((o, i) => shown(i) && <ObjectView key={i} o={o} i={i} colors={colors} error={errorObjects.has(i)} stageText={t.stage.toUpperCase()} />)}
-          {chart.focalPoint && <FocalMark p={chart.focalPoint} k={view.k} />}
+          {chart.focalPoint && <FocalMark p={chart.focalPoint} k={view.k} selected={focalActive} />}
           {selected.map((i) => {
             const b = objectBounds(objects[i]!);
             return <rect key={i} class="sjd-sel" x={b.x} y={b.y} width={b.width} height={b.height} rx={4 / view.k} />;
@@ -736,6 +845,16 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
       <aside class="sjd-panel sjd-panel-right" aria-label={t.properties}>
         <section>
           <h2>{t.properties}</h2>
+          {selected.length > 0 && (
+            <div class="sjd-actions">
+              <button type="button" class="sjd-btn sjd-btn-outline" onClick={dup}>
+                {t.duplicate}
+              </button>
+              <button type="button" class="sjd-btn sjd-btn-danger" onClick={del}>
+                {t.delete}
+              </button>
+            </div>
+          )}
           {one ? (
             <>
               <Properties o={one} chart={chart} t={t} set={(p) => patch(selected[0]!, p)} />
@@ -779,6 +898,18 @@ export function App({ hist, colorScheme, version, strings: t, onChange }: AppPro
                 <Btn label={t.distributeH} disabled={selected.length < 3} onClick={() => commit(distributeObjects(chart, selected, 'x'))} d="M4 3v18M20 3v18M10 7h4v10h-4z" />
                 <Btn label={t.distributeV} disabled={selected.length < 3} onClick={() => commit(distributeObjects(chart, selected, 'y'))} d="M3 4h18M3 20h18M7 10h10v4H7z" />
               </div>
+            </>
+          ) : focalActive ? (
+            <>
+              <p class="sjd-subhead">{t.focal}</p>
+              <div class="sjd-pair">
+                <NumberField label={t.x} value={round1(chart.focalPoint!.x)} set={(v) => commit({ ...chart, focalPoint: { ...chart.focalPoint!, x: v ?? 0 } })} />
+                <NumberField label={t.y} value={round1(chart.focalPoint!.y)} set={(v) => commit({ ...chart, focalPoint: { ...chart.focalPoint!, y: v ?? 0 } })} />
+              </div>
+              <p class="sjd-muted">{t.focalHint}</p>
+              <button type="button" class="sjd-btn sjd-btn-danger sjd-btn-block" onClick={removeFocal}>
+                {t.focalRemove}
+              </button>
             </>
           ) : (
             <ChartProperties chart={chart} t={t} commit={commit} />
@@ -828,9 +959,23 @@ const pointsAttr = (pts: Point[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
 // ---------------------------------------------------------------------------------------------
 // Canvas pieces
 
-function Btn({ label, d, onClick, pressed, disabled }: { label: string; d: string; onClick: () => void; pressed?: boolean; disabled?: boolean }) {
+function Btn({
+  label,
+  d,
+  onClick,
+  pressed,
+  disabled,
+  tip,
+}: {
+  label: string;
+  d: string;
+  onClick: () => void;
+  pressed?: boolean;
+  disabled?: boolean;
+  tip?: JSX.HTMLAttributes<HTMLButtonElement>;
+}) {
   return (
-    <button type="button" class="sjd-btn" title={label} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
+    <button type="button" class="sjd-btn" title={tip ? undefined : label} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick} {...tip}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d={d} />
       </svg>
@@ -944,12 +1089,17 @@ function ObjectView({ o, i, colors, error, stageText }: { o: ChartObject; i: num
   );
 }
 
-function FocalMark({ p, k }: { p: Point; k: number }) {
+function FocalMark({ p, k, selected }: { p: Point; k: number; selected: boolean }) {
   const r = 10 / k;
   return (
-    <g class="sjd-focal" style="pointer-events:none">
-      <circle cx={p.x} cy={p.y} r={r} />
-      <path d={`M${p.x - r * 1.6} ${p.y}H${p.x + r * 1.6}M${p.x} ${p.y - r * 1.6}V${p.y + r * 1.6}`} />
+    <g class="sjd-focal">
+      {selected && <circle class="sjd-focal-sel" cx={p.x} cy={p.y} r={r * 1.5} />}
+      <circle cx={p.x} cy={p.y} r={r} style="pointer-events:none" />
+      <path d={`M${p.x - r * 1.6} ${p.y}H${p.x + r * 1.6}M${p.x} ${p.y - r * 1.6}V${p.y + r * 1.6}`} style="pointer-events:none" />
+      <text x={p.x} y={p.y + r * 2.4} class="sjd-focal-label" font-size={9 / k}>
+        FOCAL
+      </text>
+      <circle cx={p.x} cy={p.y} r={16 / k} fill="transparent" stroke="none" data-focal="1" style="cursor:grab" />
     </g>
   );
 }
@@ -1048,7 +1198,7 @@ function CategoriesPanel({
           </li>
         ))}
       </ul>
-      <button type="button" class="sjd-btn" onClick={add}>
+      <button type="button" class="sjd-btn sjd-btn-outline sjd-btn-block" onClick={add}>
         + {t.addCategory}
       </button>
     </section>
@@ -1062,7 +1212,7 @@ function ChartProperties({ chart, t, commit }: { chart: Chart; t: Strings; commi
       <TextField label={t.name} value={chart.name ?? ''} set={(name) => commit({ ...chart, name: name || undefined })} />
       <p class="sjd-muted">{fmt(t.seatCount, { n: seats })}</p>
       {chart.focalPoint && (
-        <button type="button" class="sjd-btn" onClick={() => commit({ ...chart, focalPoint: undefined })}>
+        <button type="button" class="sjd-btn sjd-btn-danger sjd-btn-block" onClick={() => commit({ ...chart, focalPoint: undefined })}>
           {t.focalRemove}
         </button>
       )}
@@ -1176,6 +1326,18 @@ function Properties({ o, chart, t, set }: { o: ChartObject; chart: Chart; t: Str
     </div>
   );
 
+  const seatIds = (obj: Extract<ChartObject, { type: 'section' | 'table' }>) => {
+    const s = expandObject(obj).seats.filter((x) => !isHidden(obj, x.ref.row, x.ref.position));
+    if (!s.length) return null;
+    const first = s[0]!.id;
+    const last = s[s.length - 1]!.id;
+    return (
+      <p class="sjd-seat-ids">
+        {t.seatIds}: <code>{s.length === 1 ? first : `${first} … ${last}`}</code> ({s.length})
+      </p>
+    );
+  };
+
   if (o.type === 'section') {
     const rows = o.rows;
     const first = rows[0]!.count;
@@ -1188,6 +1350,7 @@ function Properties({ o, chart, t, set }: { o: ChartObject; chart: Chart; t: Str
     return (
       <>
         <TextField label={t.label} value={o.label ?? ''} set={(v) => set({ label: v || undefined })} />
+        {seatIds(o)}
         {category}
         {placed}
         <NumberField label={t.rows} value={rows.length} min={1} set={(v) => v && setRows(v)} />
@@ -1292,6 +1455,7 @@ function Properties({ o, chart, t, set }: { o: ChartObject; chart: Chart; t: Str
     return (
       <>
         <TextField label={t.label} value={o.label} set={(v) => set({ label: v })} />
+        {seatIds(o)}
         {category}
         {placed}
         <SelectField
@@ -1375,6 +1539,10 @@ function Properties({ o, chart, t, set }: { o: ChartObject; chart: Chart; t: Str
     <>
       {placed}
       {size(o.width, o.height)}
+      <label class="sjd-field">
+        <span>{t.opacity}</span>
+        <input type="range" min="0.05" max="1" step="0.05" value={o.opacity ?? 1} onInput={(e) => set({ opacity: Number(e.currentTarget.value) === 1 ? undefined : Number(e.currentTarget.value) })} />
+      </label>
     </>
   );
 }

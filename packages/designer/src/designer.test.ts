@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { expandChart, validateChart, type Chart, type Section } from '@seatjs/core';
 import {
   alignSnap,
@@ -123,6 +123,152 @@ describe('Designer', () => {
     fire(nextSeatsA, 'change');
     await flush();
     expect(events.at(-1)).toEqual(['South-A-2']);
+
+    d.destroy();
+  });
+
+  it('selects and removes the focal point via button and Delete key', async () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const withFocal: Chart = { ...chart, focalPoint: { x: 100, y: -40 } };
+    const d = new Designer(el, { chart: withFocal });
+    const svg = el.querySelector('.sjd-canvas svg') as SVGSVGElement;
+    svg.setPointerCapture = () => {};
+    svg.focus = () => {};
+    const flush = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const fire = (node: EventTarget, type: string, extra?: object) => {
+      node.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), extra));
+    };
+
+    await flush();
+    const hit = el.querySelector('[data-focal="1"]');
+    expect(hit).toBeTruthy();
+
+    // Select focal point -> shows focal point properties and Remove button
+    fire(hit!, 'pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    fire(svg, 'pointerup');
+    await flush();
+    expect(el.querySelector('.sjd-focal-sel')).toBeTruthy();
+    const removeBtn = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(strings.focalRemove))!;
+    expect(removeBtn).toBeTruthy();
+
+    // Remove via button
+    removeBtn.click();
+    await flush();
+    expect(d.getChart().focalPoint).toBeUndefined();
+    expect(el.querySelector('[data-focal="1"]')).toBeNull();
+
+    // Restore focal point, select it, and remove via Delete key
+    d.setChart(withFocal);
+    await flush();
+    fire(el.querySelector('[data-focal="1"]')!, 'pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    fire(svg, 'pointerup');
+    await flush();
+    fire(el.querySelector('.sjd')!, 'keydown', { key: 'Delete' });
+    await flush();
+    expect(d.getChart().focalPoint).toBeUndefined();
+    expect(el.querySelector('[data-focal="1"]')).toBeNull();
+
+    d.destroy();
+  });
+
+  it('uploads and removes a background floor plan and resets the file input', async () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const origImage = globalThis.Image;
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const revoke = vi.fn();
+    URL.createObjectURL = vi.fn(() => 'blob:floor-plan');
+    URL.revokeObjectURL = revoke;
+    globalThis.Image = class {
+      naturalWidth = 1000;
+      naturalHeight = 500;
+      onload: (() => void) | null = null;
+      set src(_v: string) {
+        this.onload?.();
+      }
+    } as unknown as typeof Image;
+
+    try {
+      const d = new Designer(el, { chart });
+      const flush = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      await flush();
+
+      const input = el.querySelector(`input[type="file"][aria-label="${strings.background}"]`) as HTMLInputElement;
+      expect(input.hidden).toBe(true);
+      const file = new File(['x'], 'hall.png', { type: 'image/png' });
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      Object.defineProperty(input, 'value', { value: 'C:\\fakepath\\hall.png', writable: true, configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await flush();
+
+      expect(el.querySelector('.sjd-bg-name')?.textContent).toBe('hall.png');
+      expect(el.querySelector('.sjd-canvas image')?.getAttribute('href')).toBe('blob:floor-plan');
+
+      const removeBtn = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(strings.backgroundRemove))!;
+      expect(removeBtn.className).toContain('sjd-btn-danger');
+      removeBtn.click();
+      await flush();
+
+      expect(revoke).toHaveBeenCalledWith('blob:floor-plan');
+      expect(el.querySelector('.sjd-canvas image')).toBeNull();
+      expect(input.value).toBe('');
+      d.destroy();
+    } finally {
+      globalThis.Image = origImage;
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  it('shows instant toolbar tooltips on hover/focus and seat ID preview for sections and tables', async () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const d = new Designer(el, { chart });
+    const svg = el.querySelector('.sjd-canvas svg') as SVGSVGElement;
+    svg.setPointerCapture = () => {};
+    svg.focus = () => {};
+    const flush = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const fire = (node: EventTarget, type: string, extra?: object) => {
+      node.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), extra));
+    };
+
+    await flush();
+    const rowBtn = el.querySelector(`.sjd-toolbar button[aria-label="${strings.row} (R)"]`) as HTMLButtonElement;
+    expect(rowBtn).toBeTruthy();
+    expect(rowBtn.getAttribute('title')).toBeNull();
+
+    // Hover shows custom tooltip with title, key, and description; leave hides it
+    fire(rowBtn, 'mouseenter');
+    await flush();
+    let tip = el.querySelector('[role="tooltip"]');
+    expect(tip?.textContent).toContain(strings.row);
+    expect(tip?.textContent).toContain('R');
+    expect(tip?.textContent).toContain(strings.tipRow);
+    fire(rowBtn, 'mouseleave');
+    await flush();
+    expect(el.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Focus also shows tooltip and blur hides it
+    fire(rowBtn, 'focus');
+    await flush();
+    expect(el.querySelector('[role="tooltip"]')?.textContent).toContain(strings.tipRow);
+    fire(rowBtn, 'blur');
+    await flush();
+    expect(el.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Select section "North" (4 + 5 - 1 hidden = 8 seats) -> Seat ID preview shown
+    fire(el.querySelector('[data-i="1"] .sjd-seat')!, 'pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    fire(svg, 'pointerup');
+    await flush();
+    expect(el.querySelector('.sjd-seat-ids')?.textContent).toBe(`${strings.seatIds}: North-A-1 … North-B-5 (8)`);
+
+    // Select table "T1" (6 seats) -> Seat ID preview shown
+    fire(el.querySelector('[data-i="2"] .sjd-seat')!, 'pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    fire(svg, 'pointerup');
+    await flush();
+    expect(el.querySelector('.sjd-seat-ids')?.textContent).toBe(`${strings.seatIds}: T1-1 … T1-6 (6)`);
 
     d.destroy();
   });
