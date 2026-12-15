@@ -1,7 +1,8 @@
 import { readdirSync } from 'node:fs'
 
+// Build-time only (never bundled into the Cloudflare Worker).
 // The prerender crawler skips links with extensions, so list the .md twins here.
-const mdTwins = ['docs', 'integrations'].flatMap(dir => readdirSync(`content/${dir}`)
+const mdTwins = ['docs', 'integrations'].flatMap(dir => readdirSync(new URL(`./content/${dir}`, import.meta.url))
   .map(f => `/${dir}/${f.replace(/^\d+\./, '')}`.replace('/index.md', '.md')))
 
 export default defineNuxtConfig({
@@ -65,6 +66,6 @@ export default defineNuxtConfig({
 
   nitro: {
     preset: 'cloudflare_module',
-    prerender: { crawlLinks: true, routes: ['/', '/designer', '/sitemap.xml', '/llms.txt', '/llms-full.txt', ...mdTwins] },
+    prerender: { crawlLinks: true, routes: ['/', '/designer', '/license', '/license/thank-you', '/sitemap.xml', '/llms.txt', '/llms-full.txt', ...mdTwins] },
   },
 })
