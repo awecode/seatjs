@@ -26,8 +26,8 @@
   "types": "./dist/index.d.ts",
   "module": "./dist/index.js",
   "main": "./dist/index.umd.cjs",
-  "unpkg": "./dist/index.umd.cjs",
-  "jsdelivr": "./dist/index.umd.cjs",
+  "unpkg": "./dist/index.umd.js",
+  "jsdelivr": "./dist/index.umd.js",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -40,7 +40,7 @@
   },
   "scripts": {
     "dev": "vite --config demo/vite.config.ts",
-    "build": "vite build && UMD=1 vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
+    "build": "vite build && UMD=1 vite build && node -e \"require('fs').copyFileSync('dist/index.umd.cjs','dist/index.umd.js')\" && tsc --emitDeclarationOnly -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm typecheck && vitest run",
     "size": "pnpm build && size-limit",
