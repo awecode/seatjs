@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "seatjs/seatmap",
+  "version": "0.1.0",
+  "title": "SeatJS seat map",
+  "category": "widgets",
+  "icon": "tickets-alt",
+  "description": "An interactive seat map.",
+  "keywords": ["seats", "booking", "tickets"],
+  "textdomain": "seatjs",
+  "attributes": {
+    "chart": { "type": "string", "default": "" },
+    "pricing": { "type": "string", "default": "" },
+    "status": { "type": "string", "default": "" },
+    "locale": { "type": "string", "default": "" },
+    "theme": { "type": "string", "default": "auto" },
+    "height": { "type": "string", "default": "" },
+    "max": { "type": "number", "default": 0 },
+    "cart": { "type": "boolean", "default": false },
+    "legend": { "type": "boolean", "default": false },
+    "popover": { "type": "boolean", "default": false },
+    "controls": { "type": "boolean", "default": true },
+    "minimap": { "type": "boolean", "default": false },
+    "view3d": { "type": "boolean", "default": false },
+    "checkout_url": { "type": "string", "default": "" }
+  },
+  "supports": { "html": false },
+  "editorScript": "seatjs-editor"
+}
