@@ -33,6 +33,8 @@ interface Options {
   onChange: (view: View, scale: number) => void;
   /** Double-tap / double-click zooms in unless it lands on something this accepts. */
   ignoreDoubleTap: (target: EventTarget | null) => boolean;
+  /** Inverse of any CSS transform on the drawing, as viewport px to viewport px; null when flat. */
+  unproject: () => ((p: { x: number; y: number }) => { x: number; y: number }) | null;
   reducedMotion: () => boolean;
 }
 
@@ -109,7 +111,8 @@ export function createPanZoom(viewport: HTMLElement, bounds: Rect, opts: Options
 
   const local = (client: { x: number; y: number }) => {
     const r = viewport.getBoundingClientRect();
-    return { x: client.x - r.left, y: client.y - r.top };
+    const p = { x: client.x - r.left, y: client.y - r.top };
+    return opts.unproject()?.(p) ?? p;
   };
 
   function zoomAt(scale: number, client?: { x: number; y: number }, animate = false): void {
@@ -169,7 +172,7 @@ export function createPanZoom(viewport: HTMLElement, bounds: Rect, opts: Options
       scrolled: 0,
     };
     vel = { x: 0, y: 0 };
-    last = { ...a, t: performance.now() };
+    last = { ...local(a), t: performance.now() };
   }
 
   function onMove(e: PointerEvent): void {
@@ -186,19 +189,22 @@ export function createPanZoom(viewport: HTMLElement, bounds: Rect, opts: Options
       // The chart point under the starting midpoint follows the fingers' current midpoint.
       set({ k, x: g.view.x + m0.x / g.view.k - m1.x / k, y: g.view.y + m0.y / g.view.k - m1.y / k });
     } else if (a && scaleOf(view) > 1.01 && dragged) {
-      const want = { k: g.view.k, x: g.view.x - (a.x - g.mid.x) / g.view.k, y: g.view.y - (a.y - g.mid.y) / g.view.k };
+      const p = local(a);
+      const m0 = local(g.mid);
+      const want = { k: g.view.k, x: g.view.x - (p.x - m0.x) / g.view.k, y: g.view.y - (p.y - m0.y) / g.view.k };
       set(want);
       // Scroll chaining: a finger that drags the map past its top or bottom edge scrolls the page
       // by the overshoot, so a zoomed map never traps the page (touch-action is none while zoomed).
-      if (pointerType !== 'mouse') {
+      // Not while tilted or turned: chart-down is no longer page-down.
+      if (pointerType !== 'mouse' && !opts.unproject()) {
         const over = Math.round((want.y - view.y) * view.k);
         if (over !== g.scrolled) scrollBy(0, over - g.scrolled);
         g.scrolled = over;
       }
       const now = performance.now();
       const dt = Math.max(1, now - last.t);
-      vel = { x: 0.8 * ((a.x - last.x) / dt) + 0.2 * vel.x, y: 0.8 * ((a.y - last.y) / dt) + 0.2 * vel.y };
-      last = { ...a, t: now };
+      vel = { x: 0.8 * ((p.x - last.x) / dt) + 0.2 * vel.x, y: 0.8 * ((p.y - last.y) / dt) + 0.2 * vel.y };
+      last = { ...p, t: now };
     }
   }
 

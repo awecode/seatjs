@@ -60,4 +60,9 @@ export const ne: SeatStrings = {
   clearSelection: 'खाली गर्नुहोस्',
   floorsLabel: 'तलाहरू',
   minimapLabel: 'नक्सा सिंहावलोकन',
+  view3d: 'थ्रीडी दृश्य',
+  tiltMore: 'बढी ढल्काउनुहोस्',
+  tiltLess: 'कम ढल्काउनुहोस्',
+  rotateView: 'घुमाउनुहोस्',
+  resetView: 'पहिलेकै थ्रीडी दृश्य',
 };

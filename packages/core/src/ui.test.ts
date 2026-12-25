@@ -315,4 +315,98 @@ describe('lazy UI chunks', () => {
     expect(map.selectedAreas).toEqual({});
     expect(map.root.querySelector('.seatjs-cart-total')!.textContent).toContain('Rs 1,000');
   });
+
+  describe('view3d', () => {
+    const parts = (map: SeatMap) => {
+      const btn = (name: string) => map.root.querySelector<HTMLButtonElement>(`.seatjs-view3d [data-control="${name}"]`)!;
+      return { btn, transform: () => map.root.querySelector<SVGSVGElement>('.seatjs-svg')!.style.transform };
+    };
+
+    it('is absent by default; when on, it opens flat and toggles 3D with selection still working', async () => {
+      expect((await make()).map.root.querySelector('.seatjs-view3d')).toBeNull();
+
+      const { map, click } = await make({ view3d: true });
+      const { btn, transform } = parts(map);
+      expect(transform()).toBe('');
+      expect(btn('view3d').getAttribute('aria-pressed')).toBe('false');
+      expect(btn('tiltMore').hidden).toBe(true);
+
+      btn('view3d').click();
+      expect(btn('view3d').getAttribute('aria-pressed')).toBe('true');
+      expect(btn('tiltMore').hidden).toBe(false);
+      expect(transform()).toContain('perspective(1200px) rotateX(45deg) rotateZ(0deg)');
+      click('N-A-1');
+      expect(map.selected).toEqual(['N-A-1']);
+
+      btn('view3d').click();
+      expect(transform()).toBe('');
+      expect(map.unproject).toBeNull();
+      expect(map.root.hasAttribute('data-view3d')).toBe(false);
+    });
+
+    it('tilts within 0 to 60 degrees, rotates, and resets to the given options', async () => {
+      const { map } = await make({ view3d: { enabled: true, pitch: 50, yaw: 10, perspective: 900 } });
+      const { btn, transform } = parts(map);
+      expect(transform()).toContain('perspective(900px) rotateX(50deg) rotateZ(10deg)');
+      btn('tiltMore').click();
+      btn('tiltMore').click();
+      btn('rotateView').click();
+      expect(transform()).toContain('rotateX(60deg) rotateZ(55deg)');
+      for (let i = 0; i < 7; i++) btn('tiltLess').click();
+      expect(transform()).toContain('rotateX(0deg)');
+      btn('resetView').click();
+      expect(transform()).toContain('rotateX(50deg) rotateZ(10deg)');
+    });
+
+    it('maps screen points back onto the tilted chart and keeps its corners in view', async () => {
+      const wSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+      const hSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      try {
+        const { map } = await make({ view3d: { enabled: true, pitch: 55, yaw: 30 } });
+        const { transform } = parts(map);
+        const scale = Number(/scale\(([\d.]+)\)/.exec(transform())![1]);
+        // What the browser does with the transform, step by step, about the centre.
+        const project = (x: number, y: number) => {
+          const [p, q] = [(55 * Math.PI) / 180, (30 * Math.PI) / 180];
+          const [u, v] = [x - 400, y - 300];
+          const turned = u * Math.sin(q) + v * Math.cos(q);
+          const w = 1 - (turned * Math.sin(p)) / 1200;
+          return { x: 400 + (scale * (u * Math.cos(q) - v * Math.sin(q))) / w, y: 300 + (scale * turned * Math.cos(p)) / w };
+        };
+        for (const [x, y] of [[0, 0], [800, 0], [0, 600], [800, 600], [250, 420]] as const) {
+          const s = project(x, y);
+          expect(s.x).toBeGreaterThan(-0.01);
+          expect(s.x).toBeLessThan(800.01);
+          expect(s.y).toBeGreaterThan(-0.01);
+          expect(s.y).toBeLessThan(600.01);
+          const back = map.screenToChart(s.x, s.y);
+          expect(back.x).toBeCloseTo(map.view.x + x / map.view.k, 4);
+          expect(back.y).toBeCloseTo(map.view.y + y / map.view.k, 4);
+        }
+      } finally {
+        wSpy.mockRestore();
+        hSpy.mockRestore();
+      }
+    });
+
+    it('animates only when reduced motion is not requested', async () => {
+      await make({ view3d: true });
+      const css = document.getElementById('seatjs-view3d-style')!.textContent!;
+      const safe = /@media \(prefers-reduced-motion:no-preference\)\{[^}]*transition:transform[^}]*\}\}/;
+      expect(css).toMatch(safe);
+      expect(css.replace(safe, '')).not.toContain('transition');
+    });
+
+    it('unmounts cleanly', async () => {
+      const { map } = await make();
+      const { mount } = await import('./ui/view3d');
+      const unmount = mount(map, { enabled: true });
+      expect(parts(map).transform()).not.toBe('');
+      unmount();
+      expect(map.root.querySelector('.seatjs-view3d')).toBeNull();
+      expect(parts(map).transform()).toBe('');
+      expect(map.unproject).toBeNull();
+      expect(map.root.hasAttribute('data-view3d')).toBe(false);
+    });
+  });
 });

@@ -61,6 +61,18 @@
       "description": "Zoomed-in overview minimap (lazy chunk).",
       "default": false
     },
+    "view3d": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/definitions/View3dOptions"
+        }
+      ],
+      "description": "Tilted 3D view with a 2D/3D button, tilt and rotate controls (lazy chunk).",
+      "default": false
+    },
     "rules": {
       "type": "object",
       "properties": {
@@ -978,6 +990,32 @@
         }
       ],
       "description": "Most seats one booking may hold: a total, or a total plus caps per category key."
+    },
+    "View3dOptions": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Start in 3D; otherwise the map opens flat and the button switches.",
+          "default": false
+        },
+        "pitch": {
+          "type": "number",
+          "description": "Tilt away from the viewer in degrees, 0 (flat) to 60.",
+          "default": 45
+        },
+        "yaw": {
+          "type": "number",
+          "description": "Clockwise turn in degrees.",
+          "default": 0
+        },
+        "perspective": {
+          "type": "number",
+          "description": "Camera distance in px; smaller is more dramatic. Never closer than the map's diagonal.",
+          "default": 1200
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

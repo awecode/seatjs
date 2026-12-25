@@ -15,6 +15,17 @@ export interface TicketType {
 /** Display-only price for a category or a single seat. The host re-prices on its server. */
 export type Price = { price: number } | { ticketTypes: TicketType[] };
 
+export interface View3dOptions {
+  /** Start in 3D; otherwise the map opens flat and the button switches. @default false */
+  enabled?: boolean;
+  /** Tilt away from the viewer in degrees, 0 (flat) to 60. @default 45 */
+  pitch?: number;
+  /** Clockwise turn in degrees. @default 0 */
+  yaw?: number;
+  /** Camera distance in px; smaller is more dramatic. Never closer than the map's diagonal. @default 1200 */
+  perspective?: number;
+}
+
 export interface SeatMapOptions {
   chart: Chart;
   /** Host-owned statuses by seat ID, or remaining capacity (number) by GA area label. Unlisted seats are `available`; `selected` preselects. */
@@ -33,6 +44,8 @@ export interface SeatMapOptions {
   floors?: boolean;
   /** Zoomed-in overview minimap (lazy chunk). @default false */
   minimap?: boolean;
+  /** Tilted 3D view with a 2D/3D button, tilt and rotate controls (lazy chunk). @default false */
+  view3d?: boolean | View3dOptions;
   /** Booking rules, checked after every selection change; problems emit `issue` (lazy `./rules` chunk). */
   rules?: {
     /**
@@ -131,6 +144,7 @@ const ui = {
   minimap: () => import('./ui/minimap'),
   floors: () => import('./ui/floors'),
   admin: () => import('./ui/admin'),
+  view3d: () => import('./ui/view3d'),
 };
 
 interface UiChunk {
@@ -168,6 +182,11 @@ export class SeatMap {
   readonly mode: 'buyer' | 'admin';
   /** Resolves once the optional UI chunks have mounted (the map itself draws synchronously). */
   readonly ready: Promise<void>;
+  /**
+   * Set while the drawing is transformed (3D view): takes a point in px from the viewport's top-left
+   * and returns where it falls on the untransformed drawing. All pointer maths goes through it.
+   */
+  unproject: ((p: Point) => Point) | null = null;
 
   #opts: SeatMapOptions;
   #status = new Map<string, SeatStatus>();
@@ -298,6 +317,7 @@ export class SeatMap {
       pad: [0, controls && !phone ? (coarse ? 56 : 44) : 0, controls && phone ? 56 : 0, 28],
       onChange: (view, scale) => this.#onView(view, scale),
       ignoreDoubleTap: (target) => !!this.#seatAt(target),
+      unproject: () => this.unproject,
       reducedMotion: () => media('(prefers-reduced-motion: reduce)'),
     });
     this.#svg.addEventListener('click', this.#onClick);
@@ -644,7 +664,9 @@ export class SeatMap {
   screenToChart(clientX: number, clientY: number): Point {
     const r = this.#viewport.getBoundingClientRect();
     const v = this.#pz.view;
-    return { x: v.x + (clientX - r.left) / v.k, y: v.y + (clientY - r.top) / v.k };
+    const flat = { x: clientX - r.left, y: clientY - r.top };
+    const p = this.unproject?.(flat) ?? flat;
+    return { x: v.x + p.x / v.k, y: v.y + p.y / v.k };
   }
 
   zoomIn(): void {
@@ -1206,6 +1228,7 @@ export class SeatMap {
       minimap: this.#opts.minimap,
       floors: this.#opts.floors ?? ((this.#opts.chart.floors?.length ?? 0) > 1),
       admin: this.mode === 'admin',
+      view3d: this.#opts.view3d,
     };
     for (const name of Object.keys(ui) as (keyof typeof ui)[]) {
       const opt = wanted[name];

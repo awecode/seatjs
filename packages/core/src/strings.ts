@@ -69,6 +69,12 @@ export interface SeatStrings {
   clearSelection: string;
   floorsLabel: string;
   minimapLabel: string;
+  /** 3D view toggle and its controls. */
+  view3d: string;
+  tiltMore: string;
+  tiltLess: string;
+  rotateView: string;
+  resetView: string;
 }
 
 export const en: SeatStrings = {
@@ -128,4 +134,9 @@ export const en: SeatStrings = {
   clearSelection: 'Clear',
   floorsLabel: 'Floors',
   minimapLabel: 'Map overview',
+  view3d: '3D view',
+  tiltMore: 'Tilt more',
+  tiltLess: 'Tilt less',
+  rotateView: 'Rotate',
+  resetView: 'Reset 3D view',
 };
