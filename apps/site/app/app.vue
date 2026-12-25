@@ -55,6 +55,7 @@ function cycle() {
       <div>
         <nav aria-label="Main">
           <NuxtLink to="/docs/getting-started">Docs</NuxtLink>
+          <NuxtLink to="/playground">Playground</NuxtLink>
           <NuxtLink to="/designer">Designer</NuxtLink>
           <NuxtLink to="/integrations">Integrations</NuxtLink>
           <NuxtLink to="/license">License</NuxtLink>
@@ -84,6 +85,7 @@ function cycle() {
       <span>Developed and maintained by <a href="https://awecode.com">Awecode</a></span>
       <nav aria-label="Footer">
         <NuxtLink to="/docs/getting-started">Docs</NuxtLink>
+        <NuxtLink to="/playground">Playground</NuxtLink>
         <NuxtLink to="/integrations">Integrations</NuxtLink>
         <NuxtLink to="/license">License</NuxtLink>
         <a href="/llms.txt">llms.txt</a>

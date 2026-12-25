@@ -72,6 +72,6 @@ export default defineNuxtConfig({
 
   nitro: {
     preset: 'cloudflare_module',
-    prerender: { crawlLinks: true, routes: ['/', '/designer', '/license', '/license/thank-you', '/sitemap.xml', '/llms.txt', '/llms-full.txt', ...mdTwins] },
+    prerender: { crawlLinks: true, routes: ['/', '/playground', '/designer', '/license', '/license/thank-you', '/sitemap.xml', '/llms.txt', '/llms-full.txt', ...mdTwins] },
   },
 })
