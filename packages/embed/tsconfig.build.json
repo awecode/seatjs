@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "emitDeclarationOnly": true,
+    "noEmit": false,
+    "paths": {
+      "@seatjs/core": ["../core/dist/index.d.ts"],
+      "@seatjs/core/locales/ne": ["../core/dist/locales/ne.d.ts"]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["**/*.test.ts"]
+}

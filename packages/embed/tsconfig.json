@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@seatjs/core": ["../core/src/index.ts"],
+      "@seatjs/core/locales/ne": ["../core/src/locales/ne.ts"]
+    }
+  },
+  "include": ["src"]
+}

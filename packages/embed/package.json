@@ -1,0 +1,66 @@
+{
+  "name": "@seatjs/embed",
+  "version": "0.0.0",
+  "description": "Drop-in <seatjs-map> Web Component and iframe postMessage bridge for embedding seatjs maps on any website.",
+  "type": "module",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": [
+    "seat-map",
+    "seating-chart",
+    "web-component",
+    "custom-element",
+    "iframe",
+    "embed",
+    "theatre",
+    "seatjs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/awecode/seatjs.git",
+    "directory": "packages/embed"
+  },
+  "homepage": "https://seatjs.com",
+  "bugs": "https://github.com/awecode/seatjs/issues",
+  "files": [
+    "dist"
+  ],
+  "types": "./dist/index.d.ts",
+  "module": "./dist/index.js",
+  "main": "./dist/index.umd.cjs",
+  "unpkg": "./dist/index.umd.js",
+  "jsdelivr": "./dist/index.umd.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.umd.cjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "vite build && UMD=1 vite build && node -e \"require('fs').copyFileSync('dist/index.umd.cjs','dist/index.umd.js')\" && tsc --emitDeclarationOnly -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "pnpm typecheck && vitest run",
+    "size": "pnpm build && size-limit",
+    "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "@seatjs/core": "workspace:^"
+  },
+  "size-limit": [
+    {
+      "name": "embed (ESM, gzip, core external)",
+      "path": "dist/index.js",
+      "limit": "5.5 kB",
+      "gzip": true
+    },
+    {
+      "name": "embed UMD (gzip, core + UI chunks + ne inlined)",
+      "path": "dist/index.umd.cjs",
+      "limit": "36 kB",
+      "gzip": true
+    }
+  ]
+}
