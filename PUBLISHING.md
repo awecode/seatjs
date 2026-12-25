@@ -4,7 +4,7 @@ Releases are tag-driven. A local script bumps the versions, tags and pushes, and
 
 | What | Script | Trigger | Workflow |
 | --- | --- | --- | --- |
-| `@seatjs/core`, `@seatjs/designer`, `@seatjs/cli` (bin `seatjs`) to npm | `scripts/release.sh` | `v*.*.*` tag | [.github/workflows/release.yml](.github/workflows/release.yml) |
+| `@seatjs/core`, `@seatjs/designer`, `@seatjs/cli` (bin `seatjs`), `@seatjs/embed` to npm | `scripts/release.sh` | `v*.*.*` tag | [.github/workflows/release.yml](.github/workflows/release.yml) |
 
 All packages share one version and are released together.
 
@@ -26,7 +26,7 @@ scripts/release.sh 0.1.0        # asks for confirmation; add --yes to skip
 The script:
 
 1. Checks that the version is valid semver, newer than the current one and not already tagged, and that the working tree is clean.
-2. Bumps `packages/core`, `packages/designer` and `packages/cli` to that version.
+2. Bumps `packages/core`, `packages/designer`, `packages/cli` and `packages/embed` to that version.
 3. Commits `chore(release): vX.Y.Z`, tags `vX.Y.Z`, and pushes the branch and the tag.
 
 ## 3. Publish (automatic)
@@ -36,7 +36,7 @@ The tag runs the **Release** workflow. It:
 1. Builds every package.
 2. Copies `LICENSE` into each package.
 3. Rewrites `workspace:` dependencies to the real core version.
-4. Publishes core, then designer, then the CLI, each with `--provenance`.
+4. Publishes core, then designer, CLI and embed, each with `--provenance`.
 
 Auth is npm Trusted Publishing (OIDC), configured on npmjs.com for this repo, `release.yml` and the `public` environment. There is no `NPM_TOKEN` and no `npm login`.
 

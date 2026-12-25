@@ -55,7 +55,7 @@
   "size-limit": [
     {
       "name": "designer (ESM, every chunk, gzip, preact bundled, core external)",
-      "path": "dist/*.js",
+      "path": ["dist/*.js", "!dist/index.umd.js"],
       "limit": "33 kB",
       "gzip": true
     },

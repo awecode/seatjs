@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Release a new version of @seatjs/core, @seatjs/designer and @seatjs/cli.
+# Release a new version of @seatjs/core, @seatjs/designer, @seatjs/cli and @seatjs/embed.
 #
 # Validates the version is newer than the current one, bumps every package.json, commits, tags
 # vX.Y.Z, and pushes, which triggers the provenance publish workflow
@@ -36,7 +36,7 @@ if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?
   exit 1
 fi
 
-PKGS=(packages/core packages/designer packages/cli)
+PKGS=(packages/core packages/designer packages/cli packages/embed)
 
 # Current version = the highest across packages (they are normally in sync).
 CURRENT=$(for p in "${PKGS[@]}"; do node -p "require('./$p/package.json').version"; done | sort -V | tail -1)

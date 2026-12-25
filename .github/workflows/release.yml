@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes @seatjs/core, @seatjs/designer and @seatjs/cli to npm with provenance when you push a
+# Publishes @seatjs/core, @seatjs/designer, @seatjs/cli and @seatjs/embed to npm with provenance when you push a
 # version tag (e.g. v1.0.0). Also runnable manually from the Actions tab.
 #
 # Tokenless auth via npm Trusted Publishing (OIDC), configured for this repo + release.yml on
@@ -42,7 +42,7 @@ jobs:
       - name: Check tag matches version
         if: github.ref_type == 'tag'
         run: |
-          for p in core designer cli; do
+          for p in core designer cli embed; do
             V=$(node -p "require('./packages/$p/package.json').version")
             if [ "v$V" != "$GITHUB_REF_NAME" ]; then
               echo "::error::tag $GITHUB_REF_NAME does not match packages/$p version $V"; exit 1
@@ -64,14 +64,14 @@ jobs:
       - name: Build
         run: |
           pnpm build
-          for p in core designer cli; do cp LICENSE packages/$p/LICENSE; done
+          for p in core designer cli embed; do cp LICENSE packages/$p/LICENSE; done
 
       # Publish from each package directory (the flow trusted publishing hooks into), core first.
       # A version already on npm is skipped so re-runs are safe.
       - name: Publish
         run: |
           CORE_V=$(node -p "require('./packages/core/package.json').version")
-          for p in core designer cli; do
+          for p in core designer cli embed; do
             NAME=$(node -p "require('./packages/$p/package.json').name")
             V=$(node -p "require('./packages/$p/package.json').version")
             if npm view "$NAME@$V" version >/dev/null 2>&1; then

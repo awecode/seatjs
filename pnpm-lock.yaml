@@ -88,6 +88,12 @@ importers:
         specifier: ^10.27.2
         version: 10.29.8
 
+  packages/embed:
+    dependencies:
+      '@seatjs/core':
+        specifier: workspace:^
+        version: link:../core
+
 packages:
 
   '@apidevtools/json-schema-ref-parser@14.2.1':
