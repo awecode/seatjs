@@ -2,6 +2,7 @@
 useSeoMeta({
   title: 'Thank you · seatjs',
   description: 'Your seatjs commercial license payment is confirmed. Your PDF and TXT certificates are on their way by email.',
+  robots: 'noindex, nofollow',
 })
 
 const route = useRoute()

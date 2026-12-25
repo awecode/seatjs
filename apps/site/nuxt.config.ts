@@ -61,7 +61,13 @@ export default defineNuxtConfig({
   },
 
   routeRules: {
-    '/docs': { redirect: '/docs/getting-started' },
+    '/docs': { redirect: { to: '/docs/getting-started', statusCode: 301 }, prerender: false },
+    '/license/thank-you': { headers: { 'X-Robots-Tag': 'noindex, nofollow' } },
+    '/docs/*.md': { headers: { 'X-Robots-Tag': 'noindex' } },
+    '/integrations.md': { headers: { 'X-Robots-Tag': 'noindex' } },
+    '/integrations/*.md': { headers: { 'X-Robots-Tag': 'noindex' } },
+    '/llms.txt': { headers: { 'X-Robots-Tag': 'noindex' } },
+    '/llms-full.txt': { headers: { 'X-Robots-Tag': 'noindex' } },
   },
 
   nitro: {

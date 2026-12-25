@@ -9,6 +9,7 @@
   "preview_urls": false,
   "assets": {
     "directory": ".output/public",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    "html_handling": "drop-trailing-slash"
   }
 }
