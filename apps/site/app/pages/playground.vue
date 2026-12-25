@@ -344,6 +344,7 @@ const opts = reactive({
   cart: true,
   minimap: false,
   controls: true,
+  view3d: false,
   mode: 'buyer' as 'buyer' | 'admin',
   locale: 'en' as 'en' | 'ne',
   orphans: 'warn' as OrphanMode,
@@ -417,6 +418,7 @@ async function mountMap(chart: Chart, preserveSelection = false) {
     cart: opts.cart,
     minimap: opts.minimap,
     controls: opts.controls,
+    view3d: opts.view3d ? { enabled: true } : false,
     locale: useNe ? 'ne-NP' : 'en-US',
     numerals: useNe ? 'deva' : 'latn',
     strings: useNe ? neStrings : undefined,
@@ -588,6 +590,10 @@ onBeforeUnmount(() => {
         <label class="pg-check">
           <input v-model="opts.controls" type="checkbox">
           <span>controls</span>
+        </label>
+        <label class="pg-check">
+          <input v-model="opts.view3d" type="checkbox">
+          <span>3D view</span>
         </label>
 
         <span class="pg-sep" aria-hidden="true" />
