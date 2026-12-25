@@ -39,6 +39,23 @@
       "$ref": "#/definitions/MaxSelected",
       "description": "Most seats one booking may hold, overall and per category. Reaching it emits `limit`."
     },
+    "unselectableCategories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Category keys that buyers cannot select (still clickable in `admin` mode)."
+    },
+    "touchConfirm": {
+      "type": "boolean",
+      "description": "On touch screens (without `popover`), first tap previews the seat and second tap selects it.",
+      "default": false
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Custom seat shape and label hooks. `seatShape` returns host-trusted SVG markup; `seatLabel` returns plain text."
+    },
     "mode": {
       "type": "string",
       "enum": [

@@ -79,6 +79,10 @@ export interface DrawContext {
   floor?: string | null;
   /** Explicit seat subset to draw (for viewport culling or LOD). */
   seats?: Seat[];
+  /** Host-trusted custom SVG shape markup replacing the default `<rect>` for a seat. */
+  seatShape?: (seat: Seat, box: { width: number; height: number; attrs: string }) => string | void;
+  /** Custom seat label text (escaped before insertion). */
+  seatLabel?: (seat: Seat) => string;
 }
 
 const TAKEN: SeatStatus[] = ['held', 'booked', 'notForSale'];
@@ -139,10 +143,12 @@ export function drawSeats(ctx: DrawContext, list: readonly Seat[] = ctx.seats ??
       hit = `<path d="M${-w / 2 - 4} ${-h / 2 - 4}h${w + 8}v${h + 8}h${-w - 8}z"/>`;
     }
     const r = num(seat.rotation);
+    const shape = ctx.seatShape?.(seat, { width: w, height: h, attrs: rect }) || `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="7"${rect}/>`;
+    const label = ctx.seatLabel ? ctx.seatLabel(seat) : digits(seat.label, ctx.numerals);
     out +=
       `<g class="seatjs-seat" data-id="${esc(seat.id)}" data-kind="${seat.kind === 'booth' ? 'booth' : 'seat'}"${attrs} transform="translate(${num(seat.x)} ${num(seat.y)}) rotate(${r})">${hit}` +
-      `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="7"${rect}/>` +
-      `<text transform="rotate(${-r})" text-anchor="middle" dominant-baseline="central"${text}>${esc(digits(seat.label, ctx.numerals))}</text></g>`;
+      `${shape}` +
+      `<text transform="rotate(${-r})" text-anchor="middle" dominant-baseline="central"${text}>${esc(label)}</text></g>`;
   }
   return open ? out + '</g>' : out;
 }
@@ -236,6 +242,11 @@ export interface RenderSvgOptions {
   numerals?: 'latn' | 'deva';
   /** @default "light" */
   colorScheme?: 'light' | 'dark';
+  /** Custom seat shape and label hooks (same as `SeatMapOptions.render`). */
+  render?: {
+    seatShape?: DrawContext['seatShape'];
+    seatLabel?: DrawContext['seatLabel'];
+  };
 }
 
 /**
@@ -254,6 +265,8 @@ export function renderSvg(chart: Chart, opts: RenderSvgOptions = {}): string {
     numerals: opts.numerals,
     scheme,
     status: (id) => opts.status?.[id] ?? 'available',
+    seatShape: opts.render?.seatShape,
+    seatLabel: opts.render?.seatLabel,
   });
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x} ${b.y} ${b.width} ${b.height}" width="${b.width}" height="${b.height}" font-family="system-ui, sans-serif" font-weight="600">` +

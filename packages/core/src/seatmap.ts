@@ -36,6 +36,15 @@ export interface SeatMapOptions {
   pricing?: { [categoryOrSeatId: string]: Price };
   /** Most seats one booking may hold, overall and per category. Reaching it emits `limit`. */
   maxSelected?: MaxSelected;
+  /** Category keys that buyers cannot select (still clickable in `admin` mode). */
+  unselectableCategories?: string[];
+  /** On touch screens (without `popover`), first tap previews the seat and second tap selects it. @default false */
+  touchConfirm?: boolean;
+  /** Custom seat shape and label hooks. `seatShape` returns host-trusted SVG markup; `seatLabel` returns plain text. */
+  render?: {
+    seatShape?: (seat: Seat, box: { width: number; height: number; attrs: string }) => string | void;
+    seatLabel?: (seat: Seat) => string;
+  };
   /** Interaction mode: `buyer` enforces status and `maxSelected`; `admin` lets staff pick any non-hidden seat with no max. @default "buyer" */
   mode?: 'buyer' | 'admin';
   /** Active floor key for multi-floor charts. Defaults to the first floor if `chart.floors` is set. */
@@ -201,6 +210,8 @@ export class SeatMap {
   #handlers = new Map<keyof SeatMapEvents, Set<(e: never) => void>>();
   #cleanups: (() => void)[] = [];
   #highlight: string | null = null;
+  #unselectableCats: Set<string> | null;
+  #pendingTouch: string | null = null;
   #floor: string | null = null;
   #floorSeats: Seat[] = [];
   #floorSections: ExpandedSection[] = [];
@@ -238,6 +249,7 @@ export class SeatMap {
     this.#opts = options;
     this.chart = options.chart;
     this.mode = options.mode ?? 'buyer';
+    this.#unselectableCats = options.unselectableCategories?.length ? new Set(options.unselectableCategories) : null;
     const ex = (this.expanded = expandChart(options.chart));
     this.strings = { ...en, ...options.strings };
     this.#price = new Intl.NumberFormat(options.locale, {
@@ -693,12 +705,17 @@ export class SeatMap {
 
   // -- selection rules -------------------------------------------------------------------------
 
+  #unselectable(seat: Seat): boolean {
+    return this.mode !== 'admin' && seat.category !== undefined && !!this.#unselectableCats?.has(seat.category);
+  }
+
   #selectableStatus(status: SeatStatus): boolean {
     return this.mode === 'admin' ? status !== 'hidden' : SELECTABLE.includes(status);
   }
 
   #selectable(id: string): boolean {
-    return this.expanded.byId.has(id) && this.#selectableStatus(this.status(id));
+    const seat = this.expanded.byId.get(id);
+    return !!seat && this.#selectableStatus(this.status(id)) && !this.#unselectable(seat);
   }
 
   /** Add one seat if the rules allow; emits `limit` (and a toast) when a maximum blocks it. */
@@ -833,8 +850,9 @@ export class SeatMap {
     const status = this.status(id);
     g.dataset.status = status;
     g.toggleAttribute('data-dim', this.#dim(seat));
+    g.toggleAttribute('data-unselectable', this.#unselectable(seat));
     g.setAttribute('aria-label', this.#aria(seat, status));
-    if (this.#selectableStatus(status)) {
+    if (this.#selectable(id)) {
       g.setAttribute('aria-pressed', String(status === 'selected'));
       g.removeAttribute('aria-disabled');
     } else {
@@ -851,10 +869,12 @@ export class SeatMap {
       strings: this.strings,
       numerals: this.#opts.numerals,
       floor: this.#floor,
+      seatShape: this.#opts.render?.seatShape,
+      seatLabel: this.#opts.render?.seatLabel,
       attrs: (seat) => {
         const status = this.status(seat.id);
-        const state = this.#selectableStatus(status) ? `aria-pressed="${status === 'selected'}"` : 'aria-disabled="true"';
-        return ` data-status="${status}" aria-label="${esc(this.#aria(seat, status))}" ${state}${this.#dim(seat) ? ' data-dim=""' : ''}`;
+        const state = this.#selectable(seat.id) ? `aria-pressed="${status === 'selected'}"` : 'aria-disabled="true"';
+        return ` data-status="${status}" aria-label="${esc(this.#aria(seat, status))}" ${state}${this.#dim(seat) ? ' data-dim=""' : ''}${this.#unselectable(seat) ? ' data-unselectable=""' : ''}`;
       },
     };
   }
@@ -1050,15 +1070,26 @@ export class SeatMap {
       return;
     }
     const seat = this.#seatAt(e.target);
-    if (!seat) return;
+    if (!seat) {
+      this.#pendingTouch = null;
+      return;
+    }
     this.#emit('click', { seat, status: this.status(seat.id), event: e });
     if (this.#opts.popover) {
       this.#hideTip();
       return;
     }
+    const type = (e as PointerEvent).pointerType;
+    if (this.#opts.touchConfirm && type && type !== 'mouse' && !this.#selected.has(seat.id) && this.#selectable(seat.id)) {
+      if (this.#pendingTouch !== seat.id) {
+        this.#pendingTouch = seat.id;
+        this.#showTip(seat);
+        return;
+      }
+    }
+    this.#pendingTouch = null;
     const added = this.#toggle(seat);
     // Touch has no hover: confirm what was picked.
-    const type = (e as PointerEvent).pointerType;
     if (added && type && type !== 'mouse') this.#showTip(seat, TIP_MS);
   };
 
@@ -1290,6 +1321,7 @@ ${PALETTE.map((c, i) => `.seatjs-seat[data-palette="${i}"],.seatjs-section-lod[d
 .seatjs-hatch rect{fill:var(--seatjs-taken,light-dark(#cbd5e1,#334155))}
 .seatjs-hatch path{stroke:var(--seatjs-taken-line,light-dark(#e2e8f0,#475569));stroke-width:2}
 .seatjs-seat[data-status=hidden]{display:none}
+.seatjs-seat[data-unselectable]{cursor:not-allowed;opacity:.5}
 .seatjs-seat[data-dim]{opacity:var(--seatjs-dim,.18)}
 .seatjs-ring{pointer-events:none}
 .seatjs-ring rect{fill:none;stroke:var(--seatjs-focus,light-dark(#0f172a,#f8fafc));stroke-width:2.5}

@@ -319,6 +319,59 @@ describe('SeatMap', () => {
       hSpy.mockRestore();
     }
   });
+
+  it('blocks buyer selection for unselectableCategories but allows admin mode', () => {
+    const { map, seat, click } = make({ unselectableCategories: ['gold'] });
+    expect(seat('N-A-1').hasAttribute('data-unselectable')).toBe(true);
+    expect(seat('N-A-1').getAttribute('aria-disabled')).toBe('true');
+    click('N-A-1');
+    expect(map.selected).toEqual([]);
+    map.select('N-A-1');
+    expect(map.selected).toEqual([]);
+    click('N-B-1');
+    expect(map.selected).toEqual(['N-B-1']);
+
+    const admin = make({ mode: 'admin', unselectableCategories: ['gold'] });
+    admin.map.select('N-A-1');
+    expect(admin.map.selected).toEqual(['N-A-1']);
+  });
+
+  it('requires a second touch tap when touchConfirm is enabled', () => {
+    const { map, seat } = make({ touchConfirm: true });
+    const tap = () => {
+      const ev = new MouseEvent('click', { bubbles: true });
+      Object.defineProperty(ev, 'pointerType', { value: 'touch' });
+      seat('N-A-1').dispatchEvent(ev);
+    };
+    tap();
+    expect(map.selected).toEqual([]);
+    tap();
+    expect(map.selected).toEqual(['N-A-1']);
+    // Deselecting still works on the first tap.
+    tap();
+    expect(map.selected).toEqual([]);
+  });
+
+  it('supports custom seatShape and escaped seatLabel render hooks', () => {
+    const { seat } = make({
+      render: {
+        seatShape: (_s, { width }) => `<circle r="${width / 2}"/>`,
+        seatLabel: (s) => `<${s.row}${s.label}>`,
+      },
+    });
+    expect(seat('N-A-1').querySelector('circle')).not.toBeNull();
+    expect(seat('N-A-1').querySelector('rect')).toBeNull();
+    expect(seat('N-A-1').querySelector('text')!.textContent).toBe('<A1>');
+
+    const svg = renderSvg(chart, {
+      render: {
+        seatShape: (_s, { width, attrs }) => `<circle r="${width / 2}"${attrs}/>`,
+        seatLabel: (s) => `${s.row}:${s.label}`,
+      },
+    });
+    expect(svg).toContain('<circle r="14"');
+    expect(svg).toContain('>A:1</text>');
+  });
 });
 
 describe('renderSvg', () => {
